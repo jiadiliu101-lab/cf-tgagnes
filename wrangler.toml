@@ -1,0 +1,26 @@
+name = "cf-tgagnes"
+main = "src/index.js"
+compatibility_date = "2026-11-12"
+account_id = "7561b56d30e5676bcb41c4ac059bcd55"
+workers_dev = true
+
+[vars]
+ALLOWED_CHAT_ID = "6911005579"
+AGPROXY_URL = "https://18-140-17-186.sslip.io:8788/agproxy"
+SNAPSHOT_URL = "https://18-140-17-186.sslip.io:8788/tgsnap"
+TP_DASHBOARD_URL = "https://tp-dashboard-aeg.pages.dev"
+TP_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "BotStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BotStore"]
+
+[triggers]
+# 16:00 UTC = Beijing 00:00: 链上日报, and 结算 text push after the previous Beijing day is frozen.
+# 16:10 / 16:20 UTC: retry the 结算 push once if the snapshot was not frozen yet. Sent lock prevents duplicates.
+# Account free plan allows 5 crons total (this worker uses 3; tp-refresh-cron and wxlh-api use the others).
+crons = ["0 16 * * *", "10 16 * * *", "20 16 * * *"]
