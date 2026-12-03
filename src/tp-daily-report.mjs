@@ -356,6 +356,14 @@ function safeLog(...parts) {
  * Cron entry. Returns { skipped|ok|error, ... } and never throws to the caller
  * after logging. Does not stamp the lock if send failed.
  */
+function isFinalAttempt(event) {
+  const cron = String(event?.cron || "");
+  if (cron) return cron === "20 16 * * *";
+  if (event?.scheduledTime == null) return true; // 手动触发：不等待
+  const d = new Date(Number(event.scheduledTime));
+  return d.getUTCHours() !== 16 || d.getUTCMinutes() >= 20;
+}
+
 export async function runDailyReportCron(event, env, { lock, fetchSources, send } = {}) {
   const when = event?.scheduledTime != null ? Number(event.scheduledTime) : Date.now();
   const date = reportDateFromScheduledTime(when);
@@ -374,6 +382,13 @@ export async function runDailyReportCron(event, env, { lock, fetchSources, send 
     return { error: "fetch-failed", date };
   }
   const pack = pickOfficialPack({ date, ...sources });
+  // 00:00 时当天快照往往还没定格（约 00:01 才定格），实时数据只到上次刷新（可能漏掉 23:5x 的交易）。
+  // 所以前两次尝试遇到实时数据就先不发，等 00:10 / 00:20 用定格快照发；最后一次才允许实时兜底。
+  const finalAttempt = isFinalAttempt(event);
+  if (pack.ok && pack.source === "live" && !finalAttempt) {
+    safeLog("daily-report wait-for-snapshot", date);
+    return { skipped: "waiting-for-snapshot", date };
+  }
   if (!pack.ok) {
     safeLog("daily-report no data", date, pack.reason || "", pack.todayDate || "");
     return { skipped: pack.reason, date, todayDate: pack.todayDate };
