@@ -105,6 +105,64 @@ export function sortNotedTree(rows, ref) {
   return out;
 }
 
+const ROOT_ADDR = "0x91af615af7eb28370b1e419cce75ab55f1094437";
+const LOWER_RE = /^(?:二级|三级|l2|l3)(?![0-9a-z])/i;
+
+/** 1 = 一级, 2/3 = 二级/三级 (same parsing as the dashboard's note-level.js); 0 = no note. */
+export function noteLevel(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return 0;
+  const m = s.match(/^(二级|三级|l2|l3)(?![0-9a-z])/i);
+  if (!m) return 1;
+  const t = m[1].toLowerCase();
+  return t === "三级" || t === "l3" ? 3 : 2;
+}
+
+/**
+ * 公司只和一级结算：二级 / 三级的独立业绩、应结算并入推荐关系上最近的一级备注（同一团队），
+ * 和看板「全部」页结算一致。根地址不算一级。合计不变。
+ * notesNow: {addr: note} 当前备注（没有就用记录里的 note）。
+ */
+export function rollupToL1(rows, ref, notesNow) {
+  const refMap = ref || new Map();
+  const cur = notesNow || {};
+  const noteOf = (a) => (a === ROOT_ADDR ? "" : String((cur[a] != null ? cur[a] : "") || ""));
+  const by = new Map();
+  for (const r of rows || []) {
+    const a = String(r.address || "").toLowerCase();
+    if (a) by.set(a, { ...r, address: a });
+  }
+  const levelOf = (r) => noteLevel(noteOf(r.address) || (r.address === ROOT_ADDR ? "" : r.note));
+  const l1Above = (a) => {
+    let x = refMap.get(a), g = 0;
+    const seen = new Set();
+    while (x && g++ < 20000 && !seen.has(x)) {
+      const n = noteOf(x) || (by.has(x) && x !== ROOT_ADDR ? by.get(x).note : "");
+      if (noteLevel(n) === 1) return x;
+      seen.add(x);
+      x = refMap.get(x);
+    }
+    return null;
+  };
+  const out = [];
+  const merged = new Map();
+  for (const r of by.values()) {
+    if (levelOf(r) >= 2) {
+      const top = l1Above(r.address);
+      const t = top && by.get(top);
+      if (t && t.region === r.region) { (merged.get(top) || merged.set(top, []).get(top)).push(r); continue; }
+    }
+    out.push(r);
+  }
+  for (const r of out) {
+    const ch = merged.get(r.address);
+    if (!ch) continue;
+    r.indep = (Number(r.indep) || 0) + ch.reduce((s, x) => s + (Number(x.indep) || 0), 0);
+    r.pay = Math.round(((Number(r.pay) || 0) + ch.reduce((s, x) => s + (Number(x.pay) || 0), 0)) * 100) / 100;
+  }
+  return out;
+}
+
 export function payingRows(rec, { ref } = {}) {
   const rows = ((rec && rec.rows) || []).filter((r) => PAYING_REGIONS.includes(r.region));
   if (ref && ref.size) return sortNotedTree(rows, ref);
@@ -149,15 +207,15 @@ export function accumulatePaying(daysMap, { from = SETTLE_FIRST_DAY, to, ref } =
   };
 }
 
-function allSettleRows(rec, { ref } = {}) {
-  const rows = ((rec && rec.rows) || []).filter((r) => r.region === "tp" || r.region === "moore" || r.region === "company");
+function allSettleRows(rec, { ref, notesNow } = {}) {
+  const rows = rollupToL1(((rec && rec.rows) || []).filter((r) => r.region === "tp" || r.region === "moore" || r.region === "company"), ref, notesNow);
   if (ref && ref.size) return sortNotedTree(rows, ref);
   rows.sort((a, b) => (Number(b.selfTeam) || 0) - (Number(a.selfTeam) || 0) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.address || "").localeCompare(String(b.address || "")));
   return rows;
 }
 
-function formatSettleBlock(title, sub, rec, ref) {
-  const rows = allSettleRows(rec, { ref });
+function formatSettleBlock(title, sub, rec, ref, notesNow) {
+  const rows = allSettleRows(rec, { ref, notesNow });
   const paying = rows.filter((r) => PAYING_REGIONS.includes(r.region));
   const tot = (rec && rec.totals && rec.totals.paying) || {
     indep: paying.reduce((s, r) => s + (Number(r.indep) || 0), 0),
@@ -193,7 +251,7 @@ function formatSettleBlock(title, sub, rec, ref) {
 }
 
 /** Plain-text settlement box. Optional first line 「测试」 for a one-off test send. Optional cumulative section. */
-export function formatSettleText(rec, { test = false, ref, cumulative } = {}) {
+export function formatSettleText(rec, { test = false, ref, cumulative, notesNow } = {}) {
   const lines = [];
   if (test) lines.push("测试");
   lines.push(...formatSettleBlock(
@@ -201,6 +259,7 @@ export function formatSettleText(rec, { test = false, ref, cumulative } = {}) {
     "统计区间：北京时间 00:00:00 至 23:59:59（UTC+8），已定格；仅计绑定合约入金（1000U，含本人购买）",
     rec,
     ref,
+    notesNow,
   ));
   if (cumulative) {
     const from = cumulative.from || SETTLE_FIRST_DAY;
@@ -211,6 +270,7 @@ export function formatSettleText(rec, { test = false, ref, cumulative } = {}) {
       "从结算首日 " + SETTLE_FIRST_DAY + " 起至当日的已定格合计（北京时间）；仅计绑定合约入金（1000U，含本人购买）",
       cumulative,
       ref,
+      notesNow,
     ));
   }
   return lines.join("\n");
@@ -259,7 +319,9 @@ export async function loadSettleRange(base, from, to, token) {
     headers: token ? { "X-Edit-Token": token, "user-agent": UA } : { "user-agent": UA },
   });
   if (!r.ok) return { ok: false, status: r.status, days: {} };
-  return { ok: true, days: (r.body && r.body.days) || {}, pending: !!(r.body && r.body.pending) };
+  const current = {};
+  for (const [a, v] of Object.entries((r.body && r.body.current) || {})) current[String(a).toLowerCase()] = (v && v.note) || "";
+  return { ok: true, days: (r.body && r.body.days) || {}, current, pending: !!(r.body && r.body.pending) };
 }
 
 /**
@@ -326,7 +388,7 @@ export async function loadReferrerMap(date, env, { fetchSnap } = {}) {
   return referrerMapFromRows(j && j.rows);
 }
 
-export async function runSettlePushCron(event, env, { lock, freeze, send, test = false, referrerMap, cumulative, loadRange } = {}) {
+export async function runSettlePushCron(event, env, { lock, freeze, send, test = false, referrerMap, cumulative, loadRange, notesNow } = {}) {
   const when = event?.scheduledTime != null ? Number(event.scheduledTime) : Date.now();
   const date = reportDateFromScheduledTime(when);
   if (!lock) return { error: "no-lock", date };
@@ -346,12 +408,14 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
     }
   }
   let cum = cumulative;
+  let notes = notesNow;
   if (cum === undefined) {
     try {
       const base = (env?.TP_DASHBOARD_URL || DEFAULT_DASHBOARD).replace(/\/+$/, "");
       const token = env?.TP_NOTES_TOKEN || env?.NOTES_EDIT_TOKEN || "";
       const loadFn = loadRange || loadSettleRange;
       const loaded = await loadFn(base, SETTLE_FIRST_DAY, date, token);
+      if (notes === undefined && loaded.current) notes = loaded.current;
       const days = { ...(loaded.days || {}) };
       if (frozen.rec) days[date] = days[date] || frozen.rec;
       cum = accumulatePaying(days, { from: SETTLE_FIRST_DAY, to: date, ref });
@@ -360,7 +424,7 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
       cum = null;
     }
   }
-  const text = formatSettleText(frozen.rec, { test, ref, cumulative: cum || undefined });
+  const text = formatSettleText(frozen.rec, { test, ref, cumulative: cum || undefined, notesNow: notes });
   const token = env?.HOST_TG_BOT_TOKEN || env?.TP_TG_BOT_TOKEN || "";
   const chatId = env?.ALLOWED_CHAT_ID || DEFAULT_CHAT_ID;
   const sendFn = send || sendMessageOnly;
