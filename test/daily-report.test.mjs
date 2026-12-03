@@ -136,7 +136,8 @@ test("11-30 frozen snapshot renders the official template", () => {
 test("already-sent lock skips a second send and does not stamp on failure", async () => {
   const lock = memoryLock();
   const date = "2026-11-29";
-  const fire = { scheduledTime: Date.UTC(2026, 10, 29, 16, 0, 0) };
+  // 16:20 UTC = 最后一次尝试，允许用实时数据兜底。
+  const fire = { scheduledTime: Date.UTC(2026, 10, 29, 16, 20, 0) };
   const env = { HOST_TG_BOT_TOKEN: "TGTOKEN", ALLOWED_CHAT_ID: "6911005579", TP_DASHBOARD_URL: "https://dash.test" };
   const sources = {
     summary: {
@@ -214,4 +215,33 @@ test("pickOfficialPack refuses live data after the day has rolled", () => {
   });
   assert.equal(pack.ok, false);
   assert.equal(pack.reason, "no-frozen-snapshot-and-live-day-mismatch");
+});
+
+test("00:00 / 00:10 遇到未定格的实时数据先不发，等定格快照；00:20 才用实时兜底", async () => {
+  const lock = memoryLock();
+  const env = { HOST_TG_BOT_TOKEN: "TGTOKEN", ALLOWED_CHAT_ID: "6911005579", TP_DASHBOARD_URL: "https://dash.test" };
+  const live = {
+    summary: {
+      dataCutTime: 1795881532, dataCutBlock: 1, totalUsdt: 20, registered: 310, usdtWithdrawn: 0, tpDelivered: 0, subUsdt: 20, nodeUsdt: 0,
+      todayBeijing: { date: "2026-11-29", totalUsdt: 20, binds: 310, usdtOut: 0, tpOut: 0, subUsdt: 20, nodeUsdt: 0 },
+    },
+    regions: {
+      checksum: { totalUsdt: 20, totalRegs: 310, totalWithdraw: 0, totalTp: 0, outsideUsdt: 0, outsideRegs: 0 },
+      periodChecksum: { totalUsdt: 20, totalRegs: 310, totalWithdraw: 0, totalTp: 0 },
+      segments: [], outsideSum: { usdt: 0, regs: 0, pendingUsdt: 0, pendingTp: 0 },
+    },
+    snap: null, snapRegions: null, botSnap: null,
+  };
+  const sent = [];
+  const send = async (_t, _c, text) => { sent.push(text); return { ok: true }; };
+  for (const [min, cron] of [[0, "0 16 * * *"], [10, "10 16 * * *"]]) {
+    const r = await runDailyReportCron({ cron, scheduledTime: Date.UTC(2026, 10, 29, 16, min, 0) }, env, { lock, fetchSources: async () => live, send });
+    assert.equal(r.skipped, "waiting-for-snapshot");
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(await alreadySent(lock, "2026-11-29"), false);
+  const last = await runDailyReportCron({ cron: "20 16 * * *", scheduledTime: Date.UTC(2026, 10, 29, 16, 20, 0) }, env, { lock, fetchSources: async () => live, send });
+  assert.equal(last.ok, true);
+  assert.equal(last.source, "live");
+  assert.equal(sent.length, 1);
 });

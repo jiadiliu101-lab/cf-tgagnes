@@ -388,10 +388,13 @@ export function isSettleCron(event) {
   return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
 }
 
+// 日报在 16:00 / 16:10 / 16:20 UTC（北京 00:00 / 00:10 / 00:20）都会尝试；
+// 前两次只用已定格的快照发，最后一次（00:20）快照仍没有才退回实时数据。已发送锁防止重复。
 export function isDailyReportCron(event) {
   const cron = String(event?.cron || "");
-  if (cron === "0 16 * * *") return true;
+  if (/^(0|10|20) 16 \* \* \*$/.test(cron)) return true;
   if (cron) return false;
   const d = new Date(Number(event?.scheduledTime || Date.now()));
-  return d.getUTCHours() === 16 && d.getUTCMinutes() === 0;
+  return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
 }
+
