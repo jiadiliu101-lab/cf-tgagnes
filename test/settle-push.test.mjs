@@ -194,3 +194,23 @@ test("first period 11-27 through 11-30 combines into one cumulative starting poi
   assert.match(text, /TP 每日结算 · 2026-12-01/);
   assert.match(text, /累计结算 · 2026-11-27 至 2026-12-01/);
 });
+
+test("only 一级 is pushed: 二级/三级 roll up into nearest 一级 of the same team; root is not 一级", () => {
+  const root = "0x91af615af7eb28370b1e419cce75ab55f1094437";
+  const r = {
+    date: "2026-12-01",
+    totals: { paying: { indep: 6000, pay: 1200 } },
+    rows: [
+      { note: "薛总", region: "tp", address: "0x1", indep: 1000, pay: 200, selfTeam: 5000 },
+      { note: "二级：CK", region: "tp", address: "0x2", indep: 2000, pay: 400, selfTeam: 4000 },
+      { note: "三级：Steve", region: "tp", address: "0x3", indep: 1000, pay: 200, selfTeam: 1000 },
+      { note: "二级：孤儿", region: "moore", address: "0x4", indep: 2000, pay: 400, selfTeam: 2000 },
+    ],
+  };
+  const ref = new Map([["0x1", root], ["0x2", "0x1"], ["0x3", "0x2"], ["0x4", root]]);
+  const t = formatSettleText(r, { ref, notesNow: { [root]: "一级根" } });
+  assert.match(t, /L1 薛总\s+独立业绩 4,000\.00\s+应结算 800\.00/);
+  assert.doesNotMatch(t, /CK|Steve/);
+  assert.match(t, /二级：孤儿/);
+  assert.match(t, /合计（应结算）\s+独立业绩 6,000\.00\s+应结算 1,200\.00/);
+});
