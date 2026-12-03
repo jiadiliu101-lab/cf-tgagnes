@@ -1,0 +1,35 @@
+# 部署 cf-tgagnes Worker（只更新代码；机器人的各项密钥已保存在 Cloudflare，不会被改动）。
+# 触发：main 上 src/、wrangler.toml 有改动时自动部署；也可在 Actions 页面手动运行。
+# 回滚：Cloudflare 后台 → Workers → cf-tgagnes → Deployments 选旧版本；
+#       或用日志里「部署前的版本」那一段列出的 Version ID：npx wrangler rollback <id>
+name: Deploy cf-tgagnes Worker
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "wrangler.toml", ".github/workflows/deploy-worker.yml"]
+  workflow_dispatch:
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 日报 / 结算单元测试
+        run: node --test test/settle-push.test.mjs
+      - name: 部署前的版本（回滚用）
+        run: npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -40
+      - name: 部署
+        run: npx --yes wrangler@4 deploy
+      - name: 部署后的版本
+        run: npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -15
