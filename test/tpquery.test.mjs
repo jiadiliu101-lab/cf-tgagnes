@@ -86,9 +86,8 @@ test("grant admin + scoped queries", async () => {
   assert.match(out, /地址：0x/); assert.match(out, /个人入金：合计 100 U（1000U股东 60 \+ 认购 40）/);
   assert.match(out, /个人已领取：USDT 1 ｜ TP 3/); assert.match(out, /个人待领取：USDT 5 ｜ TP 7/);
   assert.match(out, /伞下入金：合计 1,000 U（1000U股东 800 \+ 认购 200）/);
-  assert.match(out, /大区业绩：0 U/);
-  assert.match(out, /小区业绩：合计 1,000 U（1000U股东 800 \+ 认购 200）/);
-  assert.ok(out.indexOf("伞下入金") < out.indexOf("大区业绩") && out.indexOf("大区业绩") < out.indexOf("小区业绩") && out.indexOf("小区业绩") < out.indexOf("伞下已领取"));
+  assert.doesNotMatch(out, /大区业绩|小区业绩/, "no labelled teams below → only 伞下, no 大区/小区");
+  assert.ok(out.indexOf("伞下入金") < out.indexOf("伞下已领取"));
   assert.match(out, /伞下已领取：USDT 2 ｜ TP 4/); assert.match(out, /伞下待领取：USDT 6 ｜ TP 8/);
   assert.doesNotMatch(out, /标签/); assert.doesNotMatch(out, /0xsecret/);
   // root itself is allowed; labels are not shown
@@ -434,8 +433,7 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   assert.equal(d.sent.at(-1).text, NO_PERM, "line root above the bound L2 is refused");
   await handleAgnesQueryUpdate(gmsg(53, A[5]), env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 80 U/);
-  assert.match(d.sent.at(-1).text, /大区业绩：0 U/);
-  assert.match(d.sent.at(-1).text, /小区业绩：合计 80 U（1000U股东 70 \+ 认购 10）/);
+  assert.doesNotMatch(d.sent.at(-1).text, /大区业绩|小区业绩/, "no labelled teams below → no 大区/小区");
 
   // owner DM still sees uncut totals
   const pm = { message: { message_id: 1, chat: { id: Number(OWNER), type: "private" }, from: { id: Number(OWNER), is_bot: false }, text: A[0] } };
@@ -710,4 +708,15 @@ test("小区 split: 股东 + 认购 = 小区合计; no split fields → plain to
   assert.match(out, /大区业绩：3,000 U/);
   const plain = formatQuery({ ...base, xiaoquUsdt: 2000 }, undefined, "2026-12-05");
   assert.match(plain, /小区业绩：2,000 U\n/);
+});
+
+test("大区/小区 hidden when there are no labelled teams below (single line); shown when there are", async () => {
+  const { formatQuery } = await import("../src/tpquery.js");
+  const base = { address: "0x" + "2".repeat(40), personalUsdt: 0, teamUsdt: 6090, teamNodeUsdt: 5000, teamSubUsdt: 1090 };
+  const none = formatQuery({ ...base, daquUsdt: 0, xiaoquUsdt: 6090, daquCount: 0, xiaoquNodeUsdt: 5000, xiaoquSubUsdt: 1090 }, undefined, "2026-12-05");
+  assert.match(none, /伞下入金：合计 6,090 U（1000U股东 5,000 \+ 认购 1,090）/);
+  assert.doesNotMatch(none, /大区业绩|小区业绩/);
+  const some = formatQuery({ ...base, daquUsdt: 0, xiaoquUsdt: 6090, daquCount: 1 }, undefined, "2026-12-05");
+  assert.match(some, /大区业绩：0 U/, "labelled team exists (even with 0 volume) → still shown");
+  assert.match(some, /小区业绩：6,090 U/);
 });

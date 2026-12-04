@@ -319,11 +319,14 @@ export function formatQuery(a, S = STR_ZH, date) {
     `${S.personalClaimed}${sep}${tok(a.personalWithdraw, a.tpReceived)}`,
     `${S.personalPending}${sep}${tok(a.personalPendingUsdt, a.personalPendingTp)}`,
     `${S.teamIn}${sep}${brk(a.teamUsdt, a.teamNodeUsdt, a.teamSubUsdt)}`,
-    `${S.daqu}${sep}${f(a.daquUsdt)} U`,
-    a.xiaoquNodeUsdt != null && a.xiaoquSubUsdt != null
-      ? `${S.xiaoqu}${sep}${brk(a.xiaoquUsdt, a.xiaoquNodeUsdt, a.xiaoquSubUsdt)}`
-      : `${S.xiaoqu}${sep}${f(a.xiaoquUsdt)} U`,
   ];
+  // 伞下没有带备注的团队时没有大小区之分，只显示伞下入金。
+  if (a.daquCount !== 0) {
+    lines.push(`${S.daqu}${sep}${f(a.daquUsdt)} U`);
+    lines.push(a.xiaoquNodeUsdt != null && a.xiaoquSubUsdt != null
+      ? `${S.xiaoqu}${sep}${brk(a.xiaoquUsdt, a.xiaoquNodeUsdt, a.xiaoquSubUsdt)}`
+      : `${S.xiaoqu}${sep}${f(a.xiaoquUsdt)} U`);
+  }
   if (a.todayUmbrellaUsdt != null && a.todayUmbrellaUsdt !== "") lines.push(`${S.todayIn}${sep}${f(a.todayUmbrellaUsdt)} U`);
   if (a.todayUmbrellaReg != null && a.todayUmbrellaReg !== "") lines.push(`${S.todayReg}${sep}${f(a.todayUmbrellaReg, 0)} ${S.people}`);
   lines.push(`${S.teamClaimed}${sep}${tok(a.teamWithdraw, a.teamTpReceived)}`);
@@ -464,7 +467,8 @@ export async function attachXiaoqu(env, rec, notes, ancestorSet) {
   const n = notes || await getNotes(env);
   const kids = await nearestLabelledDescendants(env, rec && rec.address, n, ancestorSet);
   const daqu = daquUsdt(kids);
-  const out = { ...rec, daquUsdt: daqu, xiaoquUsdt: (Number(rec && rec.teamUsdt) || 0) - daqu };
+  // daquCount：伞下最近一层带备注的团队数。为 0 时（如一条线下去、没有备注团队）卡片不显示大区 / 小区。
+  const out = { ...rec, daquUsdt: daqu, xiaoquUsdt: (Number(rec && rec.teamUsdt) || 0) - daqu, daquCount: (kids || []).length };
   // 小区拆成 1000U股东 + 认购：伞下各项 − 大区团队（个人+伞下）各项。数据里没有拆分字段时不拆。
   if (isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt)) {
     let n = 0, sub = 0;
