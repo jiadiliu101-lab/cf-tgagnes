@@ -9,6 +9,8 @@ ALLOWED_CHAT_ID = "6911005579"
 AGPROXY_URL = "https://18-140-17-186.sslip.io:8788/agproxy"
 SNAPSHOT_URL = "https://18-140-17-186.sslip.io:8788/tgsnap"
 TP_DASHBOARD_URL = "https://tp-dashboard-aeg.pages.dev"
+# 查业绩重计算交给 agnes-relay-2gb 上的 tpq-query（密钥用 AGPROXY_KEY）；不可用时退回本地计算。
+TPQ_SERVER_URL = "https://18-140-17-186.sslip.io:8790"
 TP_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 [[durable_objects.bindings]]
