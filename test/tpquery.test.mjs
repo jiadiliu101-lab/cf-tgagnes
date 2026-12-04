@@ -87,7 +87,7 @@ test("grant admin + scoped queries", async () => {
   assert.match(out, /个人已领取：USDT 1 ｜ TP 3/); assert.match(out, /个人待领取：USDT 5 ｜ TP 7/);
   assert.match(out, /伞下入金：合计 1,000 U（1000U股东 800 \+ 认购 200）/);
   assert.match(out, /大区业绩：0 U/);
-  assert.match(out, /小区业绩：1,000 U/);
+  assert.match(out, /小区业绩：合计 1,000 U（1000U股东 800 \+ 认购 200）/);
   assert.ok(out.indexOf("伞下入金") < out.indexOf("大区业绩") && out.indexOf("大区业绩") < out.indexOf("小区业绩") && out.indexOf("小区业绩") < out.indexOf("伞下已领取"));
   assert.match(out, /伞下已领取：USDT 2 ｜ TP 4/); assert.match(out, /伞下待领取：USDT 6 ｜ TP 8/);
   assert.doesNotMatch(out, /标签/); assert.doesNotMatch(out, /0xsecret/);
@@ -388,7 +388,7 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   assert.match(out, /个人入金：合计 10 U（1000U股东 0 \+ 认购 10）/);
   assert.match(out, /伞下入金：合计 200 U（1000U股东 150 \+ 认购 50）/);
   assert.match(out, /大区业绩：100 U/);
-  assert.match(out, /小区业绩：100 U/);
+  assert.match(out, /小区业绩：合计 100 U（1000U股东 60 \+ 认购 40）/);
   assert.match(out, /伞下已领取：USDT 20 ｜ TP 30/);
   assert.match(out, /伞下待领取：USDT 40 ｜ TP 50/);
   const pmOwner = { message: { message_id: 2, chat: { id: Number(OWNER), type: "private" }, from: { id: Number(OWNER), is_bot: false }, text: "/grants" } };
@@ -415,7 +415,7 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   // 全量伞下 500 = 大区 (10+200)+(30+40)=280 + 小区 220
   assert.match(rootOut, /伞下入金：合计 500 U/);
   assert.match(rootOut, /大区业绩：280 U/);
-  assert.match(rootOut, /小区业绩：220 U/);
+  assert.match(rootOut, /小区业绩：合计 220 U（1000U股东 195 \+ 认购 25）/);
   await handleAgnesQueryUpdate(pmOwner, env, d);
   const g2 = d.sent.at(-1).text;
   assert.match(g2, /伞下一级标签地址 2 个/);
@@ -435,14 +435,14 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   await handleAgnesQueryUpdate(gmsg(53, A[5]), env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 80 U/);
   assert.match(d.sent.at(-1).text, /大区业绩：0 U/);
-  assert.match(d.sent.at(-1).text, /小区业绩：80 U/);
+  assert.match(d.sent.at(-1).text, /小区业绩：合计 80 U（1000U股东 70 \+ 认购 10）/);
 
   // owner DM still sees uncut totals
   const pm = { message: { message_id: 1, chat: { id: Number(OWNER), type: "private" }, from: { id: Number(OWNER), is_bot: false }, text: A[0] } };
   await handleAgnesQueryUpdate(pm, env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 500 U/);
   assert.match(d.sent.at(-1).text, /大区业绩：280 U/);
-  assert.match(d.sent.at(-1).text, /小区业绩：220 U/);
+  assert.match(d.sent.at(-1).text, /小区业绩：合计 220 U（1000U股东 195 \+ 认购 25）/);
 
   delete NOTES[A[3]]; delete NOTES[A[5]]; delete NOTES[B];
   Object.assign(recs[A[0]], bak[0]); Object.assign(recs[A[3]], bak[3]); Object.assign(recs[A[4]], bak[4]); Object.assign(recs[A[5]], bak[5]); Object.assign(recs[B], bak.B);
@@ -466,7 +466,7 @@ test("claimed parent in 二级（X）：Y does not change group scope (tree stil
   await handleAgnesQueryUpdate(gmsg(81, A[3]), env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 200 U/);
   assert.match(d.sent.at(-1).text, /大区业绩：100 U/);
-  assert.match(d.sent.at(-1).text, /小区业绩：100 U/);
+  assert.match(d.sent.at(-1).text, /小区业绩：合计 100 U（1000U股东 60 \+ 认购 40）/);
   delete NOTES[A[3]]; delete NOTES[A[5]];
   Object.assign(recs[A[3]], bak[3]); Object.assign(recs[A[5]], bak[5]);
 });
@@ -491,7 +491,7 @@ test("xiaoqu subtracts nearest labelled descendants including L2/L3, not nested 
   const text = await ownerQuery(env, A[3]);
   assert.match(text, /伞下入金：合计 200 U/);
   assert.match(text, /大区业绩：100 U/);
-  assert.match(text, /小区业绩：100 U/);
+  assert.match(text, /小区业绩：100 U\n/, "fixture node+sub ≠ total → no split");
   assert.ok(text.indexOf("伞下入金") < text.indexOf("大区业绩") && text.indexOf("大区业绩") < text.indexOf("小区业绩"));
   delete NOTES[A[3]]; delete NOTES[A[5]];
   Object.assign(recs[A[3]], bak3); Object.assign(recs[A[5]], bak5);
@@ -700,4 +700,14 @@ test("parseRootArgs accepts mixed-case and 16 addresses", () => {
   assert.equal(r.addrs.length, 16);
   assert.equal(r.addrs[0], mixed.toLowerCase());
   assert.equal(r.note, "");
+});
+
+test("小区 split: 股东 + 认购 = 小区合计; no split fields → plain total", async () => {
+  const { formatQuery } = await import("../src/tpquery.js");
+  const base = { address: "0x" + "1".repeat(40), personalUsdt: 0, teamUsdt: 5000, teamNodeUsdt: 4000, teamSubUsdt: 1000, daquUsdt: 3000 };
+  const out = formatQuery({ ...base, xiaoquUsdt: 2000, xiaoquNodeUsdt: 1000, xiaoquSubUsdt: 1000 }, undefined, "2026-12-05");
+  assert.match(out, /小区业绩：合计 2,000 U（1000U股东 1,000 \+ 认购 1,000）/);
+  assert.match(out, /大区业绩：3,000 U/);
+  const plain = formatQuery({ ...base, xiaoquUsdt: 2000 }, undefined, "2026-12-05");
+  assert.match(plain, /小区业绩：2,000 U\n/);
 });
