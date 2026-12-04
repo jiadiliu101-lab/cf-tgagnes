@@ -525,8 +525,10 @@ async function getNotesOrThrow(env) {
   if (notesCache.ok && Date.now() - notesCache.at < NOTES_TTL) return notesCache.data;
   const h = { "user-agent": UA, accept: "application/json" };
   if (env.TP_NOTES_TOKEN) h["X-Edit-Token"] = env.TP_NOTES_TOKEN;
+  // 查询服务器没有备注密钥：经 Worker 的 /tpq/notes 读（TP_NOTES_URL + x-tpq-key）。
+  if (env.TP_NOTES_URL && env.TP_NOTES_URL_KEY) h["x-tpq-key"] = env.TP_NOTES_URL_KEY;
   // 备注带鉴权头，不用边缘 Cache API，只做 isolate 60 秒缓存；出错不写入。
-  const r = await fetch(base(env) + "/api/notes", { headers: h, cf: { cacheTtl: 0 } });
+  const r = await fetch(env.TP_NOTES_URL || (base(env) + "/api/notes"), { headers: h, cf: { cacheTtl: 0 } });
   if (!r.ok) throw new Error("notes " + r.status);
   const t = await r.text();
   if (/^\s*</.test(t)) throw new Error("notes html");

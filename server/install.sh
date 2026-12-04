@@ -3,8 +3,8 @@
 #
 # 1) 下载并解压（ubuntu 用户执行；密钥只在命令里读取，不显示）：
 #    curl -fsS -H "x-tpq-key: $(sudo cat /etc/sniper/agproxy.secret)" https://cf-tgagnes.jiadiliu101.workers.dev/tpq/bundle | base64 -d > /tmp/tpq.tgz && sudo mkdir -p /opt/tpq-query && sudo tar xzf /tmp/tpq.tgz -C /opt/tpq-query && sudo bash /opt/tpq-query/server/install.sh
-# 2) 第一次需要设置看板备注密钥（交互输入，不回显）：
-#    sudo bash /opt/tpq-query/server/install.sh set-notes-token
+# 2) 看板备注默认经 Worker 的 /tpq/notes 读取，不需要在服务器上放密钥。
+#    （可选）如果想直接读：sudo bash /opt/tpq-query/server/install.sh set-notes-token，再运行 install
 # 3) 自检：sudo bash /opt/tpq-query/server/install.sh check
 # 卸载：sudo bash /opt/tpq-query/server/install.sh uninstall
 set -euo pipefail
@@ -38,7 +38,7 @@ case "${1:-install}" in
     umask 077; printf %s "$T" > /etc/tpq/notes_token; unset T
     chmod 600 /etc/tpq/notes_token
     echo "已保存到 /etc/tpq/notes_token"
-    if systemctl is-active --quiet tpq-query; then systemctl restart tpq-query; echo "已重启 tpq-query"; fi
+    echo "再运行一次：sudo bash $APP/server/install.sh   使其生效"
     ;;
   install)
     node --version >/dev/null
@@ -51,15 +51,14 @@ case "${1:-install}" in
     cat > "$DROPIN_DIR/10-creds.conf" <<EOF
 [Service]
 LoadCredential=tpq_key:/etc/sniper/agproxy.secret
-LoadCredential=notes_token:/etc/tpq/notes_token
 LoadCredential=tls_cert:/etc/sniper/dash-tls/fullchain.pem
 LoadCredential=tls_key:/etc/sniper/dash-tls/key.pem
 EOF
-    systemctl daemon-reload
-    if [ ! -s /etc/tpq/notes_token ]; then
-      echo "已安装，但还没设置看板备注密钥。请运行：sudo bash $APP/server/install.sh set-notes-token  然后再运行：sudo bash $APP/server/install.sh start"
-      exit 0
+    # 可选：本机有看板备注密钥时直接读；没有就经 Worker 代读（默认）。
+    if [ -s /etc/tpq/notes_token ]; then
+      printf 'LoadCredential=notes_token:/etc/tpq/notes_token\n' >> "$DROPIN_DIR/10-creds.conf"
     fi
+    systemctl daemon-reload
     systemctl enable tpq-query >/dev/null 2>&1
     systemctl restart tpq-query
     sleep 2

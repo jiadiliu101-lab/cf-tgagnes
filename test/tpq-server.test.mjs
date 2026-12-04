@@ -163,3 +163,34 @@ test("worker /tpq/bundle: needs AGPROXY_KEY; empty placeholder → 404", async (
   assert.equal((await worker.fetch(req("x"), {}, {})).status, 403, "no key configured → always forbidden");
   assert.equal((await worker.fetch(req("secret-123"), { AGPROXY_KEY: "secret-123" }, {})).status, 404);
 });
+
+test("worker /tpq/notes: needs AGPROXY_KEY, forwards the Worker's own notes key", async () => {
+  const { default: worker } = await import("../src/index.js");
+  const saved = globalThis.fetch;
+  let seenHeader = null, seenUrl = null;
+  globalThis.fetch = async (url, init) => { seenUrl = String(url); seenHeader = init.headers["X-Edit-Token"]; return new Response(JSON.stringify({ notes: { a: "b" } })); };
+  try {
+    const req = (key) => new Request("https://w.test/tpq/notes", { headers: key ? { "x-tpq-key": key } : {} });
+    const env = { AGPROXY_KEY: "secret-123", TP_NOTES_TOKEN: "notes-tok", TP_DASHBOARD_URL: "https://dash.test" };
+    assert.equal((await worker.fetch(req(), env, {})).status, 403);
+    assert.equal((await worker.fetch(req("nope"), env, {})).status, 403);
+    const r = await worker.fetch(req("secret-123"), env, {});
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { notes: { a: "b" } });
+    assert.equal(seenUrl, "https://dash.test/api/notes");
+    assert.equal(seenHeader, "notes-tok");
+  } finally { globalThis.fetch = saved; }
+});
+
+test("tpquery reads notes from TP_NOTES_URL with x-tpq-key when set (server without notes token)", async () => {
+  const { loadNotes } = await import("../src/tpquery.js");
+  clearJsonCache();
+  const saved = globalThis.fetch;
+  let seen = null;
+  globalThis.fetch = async (url, init) => { seen = { url: String(url), key: init.headers["x-tpq-key"], tok: init.headers["X-Edit-Token"] }; return new Response(JSON.stringify({ notes: { [ROOT]: { note: "根" } } })); };
+  try {
+    const n = await loadNotes({ TP_DASHBOARD_URL: "https://dash.test", TP_NOTES_URL: "https://w.test/tpq/notes", TP_NOTES_URL_KEY: "kk" });
+    assert.equal(n[ROOT], "根");
+    assert.deepEqual(seen, { url: "https://w.test/tpq/notes", key: "kk", tok: undefined });
+  } finally { globalThis.fetch = saved; clearJsonCache(); }
+});

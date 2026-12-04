@@ -115,6 +115,16 @@ export default {
       return new Response(b64, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
     }
 
+    // 查询服务器读备注：服务器没有看板备注密钥，由 Worker 代读（只读）。必须带 AGPROXY_KEY。
+    if (request.method === "GET" && url.pathname === "/tpq/notes") {
+      if (!env.AGPROXY_KEY || !safeEqual(request.headers.get("x-tpq-key") || "", env.AGPROXY_KEY)) return new Response("forbidden", { status: 403 });
+      const base = String(env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev").replace(/\/+$/, "");
+      const h = { accept: "application/json", "user-agent": "cf-tgagnes-tpq-notes/1.0" };
+      if (env.TP_NOTES_TOKEN) h["X-Edit-Token"] = env.TP_NOTES_TOKEN;
+      const r = await fetch(base + "/api/notes", { headers: h, cf: { cacheTtl: 0 } });
+      return new Response(await r.text(), { status: r.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    }
+
     if (request.method === "POST" && url.pathname === "/webhook") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
       if (!safeEqual(got, env.WEBHOOK_SECRET || "")) {
