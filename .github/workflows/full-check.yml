@@ -1,4 +1,4 @@
-# 发布前完整检查：下载测试用的 11-30 定格快照后跑全部测试。PR 自动触发，也可手动运行。
+# 发布前完整检查：跑全部测试（11-30 日报模板用仓库里的 test/fixtures/2026-11-30.json）。PR 自动触发，也可手动运行。
 # 只读：不部署、不发 Telegram 消息。
 name: full-check
 on:
@@ -15,11 +15,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 下载测试快照（看板 11-30 定格）
-        run: |
-          B=https://tp-dashboard-aeg.pages.dev
-          curl -fsS -o /tmp/bot-snap-1130.json  $B/bot/snap-2026-11-30.json
-          curl -fsS -o /tmp/snap-1130.json      $B/snapshots/2026-11-30.json
-          curl -fsS -o /tmp/snap-1130.regions.json $B/snapshots/2026-11-30.regions.json
       - name: 全部测试（admin.test 需要看板本地服务，另见看板仓库的 full-check）
         run: node --test $(ls test/*.test.mjs | grep -v '/admin.test.mjs$')
