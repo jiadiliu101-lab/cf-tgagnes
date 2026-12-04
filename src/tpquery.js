@@ -2,8 +2,9 @@
  * Agnes (@TT996_bot) = TP 只读查询机器人（2026-12-01 起不再有任何开发/服务器/实盘权限）。
  *  - 群：只有被主人授权并绑定根地址的群才回复；只对含 0x 地址的消息查询，
  *        所有命令（含主人的 /grant、/q 等）一律忽略。一个群可绑多个根地址；地址是任一根自身或其伞下即可查。
- *        若多个根都覆盖该地址，用最近的那一个做小区计算。查询范围是已绑定根的整棵伞下（任意深度，不受中间标签切断）；
- *        绑在较下层的根，只能查该根自己的伞下，不能往上查。标签只用于卡片大区/小区，不限制查询权限。
+ *        若多个根都覆盖该地址，用最近的那一个。查询范围是已绑定根的伞下（任意深度），但碰到伞下的一级备注地址就切断：
+ *        该一级地址本身及其伞下都查不到（二级/三级备注不切断；与根备注相同的不切断）。
+ *        绑在较下层的根，只能查该根自己的伞下，不能往上查。
  *  - 授权管理：仅主人在 @TT996_bot 私聊用 /grant /bind /unbind /rebind /revoke /grants /groups（必须带群ID）。
  *        @Chat_061bot 不再处理这些命令。
  *  - 未授权群：不回复任何查询；被拉进来或首次见到时私信主人群名和群ID。
@@ -75,7 +76,7 @@ export const RL_USER_PER_HOUR = 40;
 /**
  * 备注以「二级」「三级」或 L2/L3 开头（可跟冒号、横线、空格等，大小写不敏感）视为下级标签。
  * 推荐写法：二级（谦哥）：张三（半角括号、冒号变体亦可）。括号内是声称的一级标签，仅供看板核对。
- * 其余有内容的备注一律为一级。标签只用于大区/小区展示，不再切断群查询范围。
+ * 其余有内容的备注一律为一级。一级标签会切断群查询范围（见 cutByFirstLevel），也用于大区/小区展示。
  */
 const LOWER_RE = /^(?:二级|三级|l2|l3)(?![0-9a-z])/i;
 const STRUCTURED_RE = /^(二级|三级|l2|l3)(?![0-9a-z])\s*[（(]\s*([^（）()]+?)\s*[）)]\s*[:：\-—–]?\s*(.*)$/i;
@@ -109,18 +110,18 @@ export function isFirstLevelLabel(label) {
   return !!(p && p.level === 1);
 }
 
-// 群查询规则说明（已与「标签不切断访问」对齐）。不要再把这段发到任何群；授权/绑定/入群都不发群公告。
+// 群查询规则说明（一级标签切断访问）。不要再把这段发到任何群；授权/绑定/入群都不发群公告。
 export const AGNES_GROUP_HELP =
   "TP 地址查询（只读）\n" +
   "直接发送一个 0x 地址即可查询：个人/伞下的入金、已领取、待领取（不必 @）。\n" +
   "问项目问题请 @本机器人 或「回复」机器人的消息；未 @ 的普通聊天不会回复、也不会转接。@ 可以写在句子中间或末尾，避免只发一个 @TT996_bot 被 Telegram 当成不可用命令。\n" +
   "若直接发地址没有回复：把本机器人设为群管理员，或在 @BotFather 对 @TT996_bot 执行 /setprivacy → Disable，再把机器人移出后重新拉进本群。\n" +
-  "只能查询本群已绑定的任一根地址自身或其伞下的全部地址，深度不限，中间有一级或二级标签也可查。一个群可以绑定多个根地址。若绑的是较下层的地址，只能查它自己的伞下，不能往上查。标签只用于卡片里的大区/小区，不限制查询权限。";
+  "只能查询本群已绑定的任一根地址自身或其伞下的地址，深度不限；伞下的一级标签地址及其伞下不能查（二级/三级标签不影响）。一个群可以绑定多个根地址。若绑的是较下层的地址，只能查它自己的伞下，不能往上查。";
 
 export const AGNES_DM_HELP =
   "Agnes 现在是 TP 只读查询机器人。\n" +
   "私聊（仅你）：直接发 0x 地址，查询任意地址。\n" +
-  "群里：直接发 0x 地址即可查业绩（不必 @）。问项目问题需要 @本机器人 或回复机器人的消息，才会 FAQ 解答或回复「反馈中」并转给你；未 @ 的普通聊天（包括你自己发的）完全不回。成员只能查本群已绑定的任一根地址自身或其整棵伞下（深度不限，不受中间标签限制）。若绑的是较下层的地址，不能往上查。一个群可以绑定多个根地址。\n" +
+  "群里：直接发 0x 地址即可查业绩（不必 @）。问项目问题需要 @本机器人 或回复机器人的消息，才会 FAQ 解答或回复「反馈中」并转给你；未 @ 的普通聊天（包括你自己发的）完全不回。成员只能查本群已绑定的任一根地址自身或其伞下（深度不限），碰到伞下的一级标签地址就切断：该地址及其伞下查不到（二级/三级标签不影响）。若绑的是较下层的地址，不能往上查。一个群可以绑定多个根地址。\n" +
   "授权管理只在本机器人私聊（必须带群ID）：\n" +
   "/groups  查看已知群（群名、群ID、已绑的全部根地址）\n" +
   "/grant 群ID 0x根地址 [更多根地址] [备注]  授权群并绑定根地址（已授权则追加）\n" +
@@ -477,8 +478,8 @@ export function formatCutsSummary(scope) {
   const n = labelledExcluded != null ? labelledExcluded : top.length;
   const names = top.map((c) => c.label || c.address.slice(0, 10));
   const rootBit = rootLabel ? "根标签「" + rootLabel + "」" : "根地址无标签";
-  if (!n && !top.length) return rootBit + "，伞下无其他一级标签（查询范围是整个根伞下，标签只用于大区/小区）";
-  return rootBit + "，伞下一级标签地址 " + n + " 个（顶层 " + top.length + " 个" + (names.length ? "：" + names.join("、") : "") + "；标签只用于大区/小区，不限制查询）";
+  if (!n && !top.length) return rootBit + "，伞下无其他一级标签（查询范围是整个根伞下）";
+  return rootBit + "，伞下一级标签地址 " + n + " 个（顶层 " + top.length + " 个" + (names.length ? "：" + names.join("、") : "") + "；这些地址及其伞下本群查不到）";
 }
 
 const cutsCache = new Map();
@@ -492,7 +493,7 @@ const NOTES_TTL = 60 * 1000;
 
 /**
  * 收集根地址伞下的「一级标签」（备注不以「二级」「三级」或 L2/L3 开头），供 /grants 说明和大区/小区使用。
- * 这些标签不再切断群查询范围。
+ * 这些一级标签会切断群查询范围。
  */
 export async function loadScope(env, root) {
   root = String(root || "").toLowerCase();
@@ -504,6 +505,7 @@ export async function loadScope(env, root) {
   const cands = [];
   for (const [addr, label] of Object.entries(notes)) {
     if (addr === root || !isFirstLevelLabel(label)) continue;
+    if (rootLabel && String(label).trim() === String(rootLabel).trim()) continue; // 与根同标签不切断
     const rec = await getAddr(env, addr);
     if (!rec) continue;
     const r = await upChain(env, rec, root);
@@ -535,7 +537,28 @@ async function getNotesOrThrow(env) {
   return out;
 }
 
-/** 群里按已绑定根的整棵伞下查询。标签只用于大区/小区，不切断访问。 */
+/**
+ * 群查询的一级切断：被查地址自身，或它与根之间（不含根）任一上级带一级备注，就不在本群范围内。
+ * 与根备注相同的一级备注视为根自己团队，不切断。二级/三级备注不切断。
+ */
+export function cutByFirstLevel(addr, chain, root, notes) {
+  addr = String(addr || "").toLowerCase();
+  root = String(root || "").toLowerCase();
+  if (addr === root) return false;
+  const rootLabel = String((notes || {})[root] || "").trim();
+  const hits = (a) => {
+    const n = String((notes || {})[a] || "").trim();
+    return !!n && n !== rootLabel && isFirstLevelLabel(n);
+  };
+  if (hits(addr)) return true;
+  for (const u of chain || []) {
+    if (u === root) break;
+    if (hits(u)) return true;
+  }
+  return false;
+}
+
+/** 群里按已绑定根的伞下查询；碰到伞下的一级备注地址就切断（该地址及其伞下都查不到）。 */
 export async function scopedQuery(env, addr, root, S = STR_ZH) {
   addr = addr.toLowerCase();
   root = root.toLowerCase();
@@ -548,6 +571,7 @@ export async function scopedQuery(env, addr, root, S = STR_ZH) {
     chain = r.chain;
   }
   const notes = await getNotesOrThrow(env);
+  if (cutByFirstLevel(addr, chain, root, notes)) return S.noPerm;
   // 把已走过的完整上级链传给小区计算，避免再对每个备注地址沿深层链 hop。
   const ancestorSet = new Set([addr, ...chain]);
   return formatQuery(await attachToday(env, await attachXiaoqu(env, rec, notes, ancestorSet)), S);
