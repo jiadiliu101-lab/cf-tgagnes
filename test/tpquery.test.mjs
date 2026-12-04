@@ -86,7 +86,7 @@ test("grant admin + scoped queries", async () => {
   assert.match(out, /地址：0x/); assert.match(out, /个人入金：合计 100 U（1000U股东 60 \+ 认购 40）/);
   assert.match(out, /个人已领取：USDT 1 ｜ TP 3/); assert.match(out, /个人待领取：USDT 5 ｜ TP 7/);
   assert.match(out, /伞下入金：合计 1,000 U（1000U股东 800 \+ 认购 200）/);
-  assert.match(out, /大区业绩：0 U/);
+  assert.match(out, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(out, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
   assert.ok(out.indexOf("伞下入金") < out.indexOf("大区业绩") && out.indexOf("大区业绩") < out.indexOf("小区业绩") && out.indexOf("小区业绩") < out.indexOf("伞下已领取"));
   assert.match(out, /伞下已领取：USDT 2 ｜ TP 4/); assert.match(out, /伞下待领取：USDT 6 ｜ TP 8/);
@@ -387,7 +387,7 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   const out = d.sent.at(-1).text;
   assert.match(out, /个人入金：合计 10 U（1000U股东 0 \+ 认购 10）/);
   assert.match(out, /伞下入金：合计 200 U（1000U股东 150 \+ 认购 50）/);
-  assert.match(out, /大区业绩：0 U/);
+  assert.match(out, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(out, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
   assert.match(out, /伞下已领取：USDT 20 ｜ TP 30/);
   assert.match(out, /伞下待领取：USDT 40 ｜ TP 50/);
@@ -414,7 +414,7 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   const rootOut = d.sent.at(-1).text;
   // 全量伞下 500 = 大区 (10+200)+(30+40)=280 + 小区 220
   assert.match(rootOut, /伞下入金：合计 500 U/);
-  assert.match(rootOut, /大区业绩：0 U/);
+  assert.match(rootOut, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(rootOut, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
   await handleAgnesQueryUpdate(pmOwner, env, d);
   const g2 = d.sent.at(-1).text;
@@ -434,14 +434,14 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   assert.equal(d.sent.at(-1).text, NO_PERM, "line root above the bound L2 is refused");
   await handleAgnesQueryUpdate(gmsg(53, A[5]), env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 80 U/);
-  assert.match(d.sent.at(-1).text, /大区业绩：0 U/);
+  assert.match(d.sent.at(-1).text, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(d.sent.at(-1).text, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
 
   // owner DM still sees uncut totals
   const pm = { message: { message_id: 1, chat: { id: Number(OWNER), type: "private" }, from: { id: Number(OWNER), is_bot: false }, text: A[0] } };
   await handleAgnesQueryUpdate(pm, env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 500 U/);
-  assert.match(d.sent.at(-1).text, /大区业绩：0 U/);
+  assert.match(d.sent.at(-1).text, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(d.sent.at(-1).text, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
 
   delete NOTES[A[3]]; delete NOTES[A[5]]; delete NOTES[B];
@@ -465,7 +465,7 @@ test("claimed parent in 二级（X）：Y does not change group scope (tree stil
   assert.doesNotMatch(d.sent.at(-1).text, new RegExp(NO_PERM));
   await handleAgnesQueryUpdate(gmsg(81, A[3]), env, d);
   assert.match(d.sent.at(-1).text, /伞下入金：合计 200 U/);
-  assert.match(d.sent.at(-1).text, /大区业绩：0 U/);
+  assert.match(d.sent.at(-1).text, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(d.sent.at(-1).text, /小区业绩：合计 [\d,]+ U（1000U股东 [\d,]+ \+ 认购 [\d,]+）/, "fixture direct has no volume → 大区 0, 小区 = 伞下");
   delete NOTES[A[3]]; delete NOTES[A[5]];
   Object.assign(recs[A[3]], bak[3]); Object.assign(recs[A[5]], bak[5]);
@@ -491,8 +491,8 @@ test("card shows 大区 / 小区 lines (fixture direct without volume → 大区
   assert.equal(rec.xiaoquUsdt, 0);
   const text = await ownerQuery(env, A[3]);
   assert.match(text, /伞下入金：合计 200 U/);
-  assert.match(text, /大区业绩：0 U/);
-  assert.match(text, /大区业绩：0 U/);
+  assert.match(text, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
+  assert.match(text, /大区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
   assert.match(text, /小区业绩：200 U\n/, "fixture direct has no volume → 大区 0, 小区 = 伞下; node+sub ≠ total → no split");
   assert.ok(text.indexOf("伞下入金") < text.indexOf("大区业绩") && text.indexOf("大区业绩") < text.indexOf("小区业绩"));
   delete NOTES[A[3]]; delete NOTES[A[5]];
@@ -723,6 +723,8 @@ test("大区 = biggest direct leg (switches as legs grow); 小区 = 伞下 − �
   let r = bigLegSplit(rec);
   assert.equal(r.daquUsdt, 3000);
   assert.equal(r.xiaoquUsdt, 3000);
+  assert.equal(r.daquNodeUsdt, 3000);   // 1-1 线：股东 1,000 + 2,000
+  assert.equal(r.daquSubUsdt, 0);
   assert.equal(r.xiaoquNodeUsdt, 2000); // 5,000 − 3,000
   assert.equal(r.xiaoquSubUsdt, 1000);  // 1,000 − 0
   // 1-2 业绩上来（4,000）→ 大区换成 1-2
@@ -731,6 +733,8 @@ test("大区 = biggest direct leg (switches as legs grow); 小区 = 伞下 − �
   assert.equal(r.daquUsdt, 4000);
   assert.equal(r.xiaoquUsdt, 4500);
   assert.equal(r.bigLeg, d(2).address);
+  assert.equal(r.daquNodeUsdt, 2000);   // 1-2 线：股东 2,000，认购 2,000
+  assert.equal(r.daquSubUsdt, 2000);
   // 只有一个直推（一条线下去）→ 整个伞下是大区、小区 0
   r = bigLegSplit({ ...rec, teamUsdt: 3000, teamNodeUsdt: 3000, teamSubUsdt: 0, directsTotal: 1, directs: [rec.directs[0]] });
   assert.equal(r.daquUsdt, 3000); assert.equal(r.xiaoquUsdt, 0);
@@ -740,10 +744,10 @@ test("大区 = biggest direct leg (switches as legs grow); 小区 = 伞下 − �
   // 卡片：伞下、大区、小区三行都在
   const card = formatQuery({ ...rec, personalUsdt: 0, ...bigLegSplit(rec) }, undefined, "2026-12-05");
   assert.match(card, /伞下入金：合计 6,000 U（1000U股东 5,000 \+ 认购 1,000）/);
-  assert.match(card, /大区业绩：3,000 U/);
+  assert.match(card, /大区业绩：合计 3,000 U（1000U股东 3,000 \+ 认购 0）/);
   assert.match(card, /小区业绩：合计 3,000 U（1000U股东 2,000 \+ 认购 1,000）/);
   const oneRec = { ...rec, teamUsdt: 3000, teamNodeUsdt: 3000, teamSubUsdt: 0, directsTotal: 1, directs: [rec.directs[0]] };
   const one = formatQuery({ ...oneRec, personalUsdt: 0, ...bigLegSplit(oneRec) }, undefined, "2026-12-05");
-  assert.match(one, /大区业绩：3,000 U/);
+  assert.match(one, /大区业绩：合计 3,000 U（1000U股东 3,000 \+ 认购 0）/);
   assert.match(one, /小区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
 });

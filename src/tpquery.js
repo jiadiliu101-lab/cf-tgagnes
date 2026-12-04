@@ -319,7 +319,9 @@ export function formatQuery(a, S = STR_ZH, date) {
     `${S.personalClaimed}${sep}${tok(a.personalWithdraw, a.tpReceived)}`,
     `${S.personalPending}${sep}${tok(a.personalPendingUsdt, a.personalPendingTp)}`,
     `${S.teamIn}${sep}${brk(a.teamUsdt, a.teamNodeUsdt, a.teamSubUsdt)}`,
-    `${S.daqu}${sep}${f(a.daquUsdt)} U`,
+    a.daquNodeUsdt != null && a.daquSubUsdt != null
+      ? `${S.daqu}${sep}${brk(a.daquUsdt, a.daquNodeUsdt, a.daquSubUsdt)}`
+      : `${S.daqu}${sep}${f(a.daquUsdt)} U`,
     a.xiaoquNodeUsdt != null && a.xiaoquSubUsdt != null
       ? `${S.xiaoqu}${sep}${brk(a.xiaoquUsdt, a.xiaoquNodeUsdt, a.xiaoquSubUsdt)}`
       : `${S.xiaoqu}${sep}${f(a.xiaoquUsdt)} U`,
@@ -474,7 +476,7 @@ export function bigLegSplit(rec) {
   const out = { daquUsdt: 0, xiaoquUsdt: 0, bigLeg: null };
   const splitOk = isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt);
   if (total < 1 || !directs.length) {
-    if (splitOk) { out.xiaoquNodeUsdt = 0; out.xiaoquSubUsdt = 0; }
+    if (splitOk) { out.daquNodeUsdt = 0; out.daquSubUsdt = 0; out.xiaoquNodeUsdt = 0; out.xiaoquSubUsdt = 0; }
     return out;
   }
   let best = null, bestV = -Infinity;
@@ -488,6 +490,8 @@ export function bigLegSplit(rec) {
   if (splitOk) {
     const legNode = (Number(best.personalNodeUsdt) || 0) + (Number(best.teamNodeUsdt) || 0);
     const legSub = bestV - legNode;
+    // 大区也拆 1000U股东 + 认购（该直推线的股东金额；认购 = 线业绩 − 股东）。
+    if (legNode > -0.005 && legSub > -0.005) { out.daquNodeUsdt = legNode; out.daquSubUsdt = legSub; }
     const xn = Number(rec.teamNodeUsdt) - legNode;
     const xs = Number(rec.teamSubUsdt) - legSub;
     if (xn > -0.005 && xs > -0.005 && Math.abs(xn + xs - out.xiaoquUsdt) < 0.01) {
