@@ -15,6 +15,7 @@
 import {
   STR_ZH, detectLocal, resolveLang, getStrings, stripBlockedUrls, classifyTokenAddr, replyTokenContract, relayGroupMessage, handleOwnerReply, handleRCommand, pendingList, ensureOwnerMenu, handleKbCommand, faqReport,
 } from "./csrelay.js";
+import { remoteQuery } from "./tpq-remote.js";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
@@ -518,6 +519,8 @@ export async function loadScope(env, root) {
   return scope;
 }
 
+export async function loadNotes(env) { return getNotesOrThrow(env); }
+
 async function getNotesOrThrow(env) {
   if (notesCache.ok && Date.now() - notesCache.at < NOTES_TTL) return notesCache.data;
   const h = { "user-agent": UA, accept: "application/json" };
@@ -873,7 +876,8 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
     if (addrs.length) {
       for (const a of addrs) {
         let out;
-        try { out = await ownerQuery(env, a); } catch { out = "查询失败，请稍后再试。"; }
+        out = await remoteQuery(env, { mode: "owner", addr: a });
+        if (!out) { try { out = await ownerQuery(env, a); } catch { out = "查询失败，请稍后再试。"; } }
         await deps.tg("sendMessage", { chat_id: chatId, text: out, disable_web_page_preview: true });
       }
       return "dm:owner-query";
@@ -957,10 +961,14 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
   const lg = await resolveLang(deps, chatId, qtext);
   const S = await getStrings(deps, lg.lang);
   let out;
-  try {
-    const root = await pickQueryRoot(env, q.addr, grantRoots(g));
-    out = root ? await scopedQuery(env, q.addr, root, S) : S.noPerm;
-  } catch { out = S.failed; }
+  // 先交给自己的服务器算（不受 50 个子请求限制）；不可用时退回本地。
+  out = await remoteQuery(env, { mode: "group", addr: q.addr, roots: grantRoots(g), S });
+  if (!out) {
+    try {
+      const root = await pickQueryRoot(env, q.addr, grantRoots(g));
+      out = root ? await scopedQuery(env, q.addr, root, S) : S.noPerm;
+    } catch { out = S.failed; }
+  }
   await deps.tg("sendMessage", { chat_id: chatId, text: out, reply_to_message_id: msg.message_id, allow_sending_without_reply: true, disable_web_page_preview: true });
   return out === S.noPerm ? "group:no-perm" : "group:answered";
 }

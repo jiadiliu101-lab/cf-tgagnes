@@ -26,3 +26,10 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 
 ## 结算推送
 - 只推一级：二级 / 三级（按当前备注判断）的独立业绩、应结算并入推荐关系上最近的一级（同团队），根地址不算一级；合计不变（`rollupToL1`）。
+
+## 查询服务器（tpq-query，2026-12-04 起，A 方案）
+- 免费套餐每次请求最多 50 个子请求，查高位地址（大区/小区要拉很多文件）会超限导致不回复。重计算放到 Lightsail `agnes-relay-2gb` 上的独立服务 `tpq-query`（`server/tpq-server.mjs`，复用 `src/tpquery.js`），HTTPS 端口 8790，证书共用 `/etc/sniper/dash-tls/`，访问密钥共用 `/etc/sniper/agproxy.secret`（= Worker 的 `AGPROXY_KEY`）。
+- Worker：设置了 `TPQ_SERVER_URL` 时，群查询和主人私聊查询先调服务器（`src/tpq-remote.js`，15 秒超时），失败退回本地计算。授权、限流、日报、结算推送仍在 Worker。
+- 服务器资源上限：内存 200M、CPU 50%、Nice 10（同机有 sniper-dash / sniper-night / openmausbot，不能影响它们）。
+- 更新服务器代码：main 合并后 Worker 自动部署时会把代码包打进 Worker（`server/build-bundle.sh` → `/tpq/bundle`，需 `x-tpq-key`），服务器上按 `server/install.sh` 顶部的第 1 条命令重新下载安装即可。
+- 看板备注密钥在服务器 `/etc/tpq/notes_token`，由用户自己输入（`install.sh set-notes-token`）。
