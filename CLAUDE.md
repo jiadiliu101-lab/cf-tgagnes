@@ -12,8 +12,9 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 
 ## 发布流程
 1. 改动走分支 + PR；合并前把 `main` 推成备份分支 `backup/main-YYYYMMDD-HHMM`（北京时间，代理不能推 tag）。用户说「上线」后再合并。
-2. main 上 `src/**`、`wrangler.toml` 有改动会由 `.github/workflows/deploy-worker.yml` 自动 `wrangler deploy`（仓库密钥 `CLOUDFLARE_API_TOKEN`，只更新代码，不动机器人密钥）。
-3. 回滚：Cloudflare 后台 → Workers → `cf-tgagnes` → Deployments 选旧版本，或 `npx wrangler rollback <版本号>`；同时把 `main` 恢复成备份分支内容。
+2. **发布前完整检查（用户要求，每次必做，有问题不上线）**：PR 上的 `full-check` workflow（全部测试，含 11-30 日报模板）看结果；用真实地址文件核对查询卡片数字（和看板一致）；把检查结果（含失败项及原因）告诉用户。`admin.test.mjs` 要看板本地服务，看板仓库的 full-check 覆盖同类接口。
+3. main 上 `src/**`、`wrangler.toml` 有改动会由 `.github/workflows/deploy-worker.yml` 自动 `wrangler deploy`（仓库密钥 `CLOUDFLARE_API_TOKEN`，只更新代码，不动机器人密钥）。
+4. 回滚：Cloudflare 后台 → Workers → `cf-tgagnes` → Deployments 选旧版本，或 `npx wrangler rollback <版本号>`；同时把 `main` 恢复成备份分支内容。
 
 ## 重新生成某天日报（只读，不发送）
 - 推一个临时分支，带 `scripts/render-report.mjs` 和只在该分支 push 时触发的 workflow，从 Actions 日志取文本。代理删不掉分支，用完请用户在 GitHub 删（`tmp/render-report-1203` 还没删）。
