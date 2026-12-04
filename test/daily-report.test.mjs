@@ -81,8 +81,8 @@ const EXPECTED_1130 = `TokenPLUS AI 内部数据汇总日期：11.30
 - 当日新增注册：71
 - 当日 USDT 已领取：2,611.92（58 笔）
 - 当日 TP 已领取：14,844.7053（67 笔）
-- 当日 USDT 待领取：4,811.73（当日变动 -2.75）
-- 当日 TP 待领取：40,471.8232（尚未释放 48,947.3591 / 当日变动 +6,284.906）
+- 当日 USDT 待领取：4,811.73（当日变动 -9.57）
+- 当日 TP 待领取：40,471.8232（尚未释放 48,947.3591 / 当日变动 +12,595.5856）
 
 3. TP团队 业绩（去重）
 - 团队所有业绩：17,380
@@ -90,22 +90,27 @@ const EXPECTED_1130 = `TokenPLUS AI 内部数据汇总日期：11.30
 - 独立注册：15
 - 当日提现：66.8
 - 当日 TP 已领取：2,720
-- 待领取变动：0
+- 待领取变动：-59.3
 
 4. Moore团队 业绩（去重）
-- 团队所有业绩：98,490
-- 团队当日新增业绩：27,800
+- 团队所有业绩：98,030
+- 团队当日新增业绩：27,790
 - 独立注册：55
 - 当日提现：2,541
 - 当日 TP 已领取：12,124.7053
-- 待领取变动：0
+- 待领取变动：USDT +48.07 / TP +12,595.5856
 
 5. 公司账号 业绩（去重）
-- 公司号所有业绩：6,000`;
+- 公司号所有业绩：6,460`;
+
+// 11-30 定格快照（看板 /snapshots/2026-11-30*.json、/bot/snap-2026-11-30.json 精简版，去掉报告不用的逐地址数组），
+// 12-05 核对：公司段从 0x2227…（序号 200）起 = 6,460；待领取基准 = 11-29 23:59:59 逐地址链上读数。
+// 12-01 实际发出的日报写的是公司号 6,030（当时代码有误，已查明不补发）。
+const FIX1130 = JSON.parse(readFileSync(new URL("./fixtures/2026-11-30.json", import.meta.url), "utf8"));
 
 test("11-30 frozen snapshot renders the official template", () => {
-  const botSnap = JSON.parse(readFileSync("/tmp/bot-snap-1130.json", "utf8"));
-  const snapRegions = JSON.parse(readFileSync("/tmp/snap-1130.regions.json", "utf8"));
+  const botSnap = FIX1130.botSnap;
+  const snapRegions = FIX1130.regions;
   const packBot = pickOfficialPack({
     date: "2026-11-30",
     summary: { todayBeijing: { date: "2026-12-01" } },
@@ -120,7 +125,7 @@ test("11-30 frozen snapshot renders the official template", () => {
     date: "2026-11-30",
     summary: { todayBeijing: { date: "2026-12-01" } },
     regions: null,
-    snap: JSON.parse(readFileSync("/tmp/snap-1130.json", "utf8")),
+    snap: FIX1130.snap,
     snapRegions,
     botSnap,
   });
