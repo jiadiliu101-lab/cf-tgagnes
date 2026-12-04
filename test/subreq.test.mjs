@@ -232,11 +232,13 @@ test("labelled descendant 12 levels below (teamDepth 15) still found with bounde
   const d = mkDeps();
   await bind(d, [target]);
   const r = await handleAgnesQueryUpdate(gmsg(target), env, d);
+  // 卡片的大区已改为「最大直推线」，这里直接验证按备注找下级的工具函数仍能在有限跳数内找到深层备注地址。
+  const { nearestLabelledDescendants } = await import("../src/tpquery.js");
+  const kids = await nearestLabelledDescendants(env, target, notes2);
   globalThis.fetch = prev;
   assert.equal(r, "group:answered");
-  const text = d.sent.at(-1).text;
-  // 个人+伞下 of the descendant = 20+80 = 100 → 大区 100 U
-  assert.match(text, /大区业绩：100 U/);
+  assert.deepEqual(kids.map((k) => k.address), [deep]);
+  assert.equal(kids[0].personalUsdt + kids[0].teamUsdt, 100);
   const total = localFetches + d.calls() + d.sent.length;
   assert.ok(total <= 40, "subrequests used: " + total);
 });

@@ -460,27 +460,47 @@ export async function nearestLabelledDescendants(env, addr, notes, ancestorSet) 
 
 const isNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
 
-export async function attachXiaoqu(env, rec, notes, ancestorSet) {
-  const n = notes || await getNotes(env);
-  const kids = await nearestLabelledDescendants(env, rec && rec.address, n, ancestorSet);
-  const daqu = daquUsdt(kids);
-  const out = { ...rec, daquUsdt: daqu, xiaoquUsdt: (Number(rec && rec.teamUsdt) || 0) - daqu };
-  // 小区拆成 1000U股东 + 认购：伞下各项 − 大区团队（个人+伞下）各项。数据里没有拆分字段时不拆。
-  if (isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt)) {
-    let n = 0, sub = 0;
-    for (const c of kids || []) {
-      n += (Number(c.personalNodeUsdt) || 0) + (Number(c.teamNodeUsdt) || 0);
-      sub += (Number(c.personalSubUsdt) || 0) + (Number(c.teamSubUsdt) || 0);
-    }
-    const xn = Number(rec.teamNodeUsdt) - n;
-    const xs = Number(rec.teamSubUsdt) - sub;
-    // 只有两项都不为负、且相加正好等于小区合计时才显示拆分；数据对不上就只显示合计。
+/**
+ * 大区 / 小区（2026-12-05 用户定的规则）：
+ *   大区 = 业绩最大的一条直推线（该直推本人 + 其伞下），随业绩变化自动切换；
+ *   小区 = 伞下 − 大区（其余直推线之和）；
+ *   直推不足 2 条（一条线下去或没有直推）时，大区、小区都为 0。
+ * 只用地址文件里的 directs（看板已按 个人+伞下 从大到小排好，最多 50 条，最大那条一定在内）和 directsTotal。
+ * 小区再拆 1000U股东 + 认购；两项有负数或相加不等于小区合计时不拆。
+ */
+export function bigLegSplit(rec) {
+  const directs = Array.isArray(rec && rec.directs) ? rec.directs : [];
+  const total = isNum(rec && rec.directsTotal) ? Number(rec.directsTotal) : directs.length;
+  const out = { daquUsdt: 0, xiaoquUsdt: 0, bigLeg: null };
+  const splitOk = isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt);
+  if (total < 2 || !directs.length) {
+    if (splitOk) { out.xiaoquNodeUsdt = 0; out.xiaoquSubUsdt = 0; }
+    return out;
+  }
+  let best = null, bestV = -Infinity;
+  for (const d of directs) {
+    const v = (Number(d && d.personalUsdt) || 0) + (Number(d && d.teamUsdt) || 0);
+    if (v > bestV) { bestV = v; best = d; }
+  }
+  out.daquUsdt = bestV;
+  out.xiaoquUsdt = (Number(rec.teamUsdt) || 0) - bestV;
+  out.bigLeg = String((best && best.address) || "").toLowerCase() || null;
+  if (splitOk) {
+    const legNode = (Number(best.personalNodeUsdt) || 0) + (Number(best.teamNodeUsdt) || 0);
+    const legSub = bestV - legNode;
+    const xn = Number(rec.teamNodeUsdt) - legNode;
+    const xs = Number(rec.teamSubUsdt) - legSub;
     if (xn > -0.005 && xs > -0.005 && Math.abs(xn + xs - out.xiaoquUsdt) < 0.01) {
       out.xiaoquNodeUsdt = xn;
       out.xiaoquSubUsdt = xs;
     }
   }
   return out;
+}
+
+/** 给查询卡片附上大区 / 小区（不再按备注团队计算，也不需要额外请求）。参数保持兼容。 */
+export async function attachXiaoqu(env, rec, notes, ancestorSet) {
+  return { ...rec, ...bigLegSplit(rec) };
 }
 
 export function notesSig(notes) {

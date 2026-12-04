@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ownerQuery, clearJsonCache, clearCutsCache, setJsonCacheLimits } from "../src/tpquery.js";
+import { nearestLabelledDescendants, clearJsonCache, clearCutsCache, setJsonCacheLimits } from "../src/tpquery.js";
 const h = (n) => "0x" + n.toString(16).padStart(40, "0");
 // 查询服务器并行：结果与逐个处理一致，且明显更快。
 // 主干 220 层；每 5 层分出一条 60 层的旁支，旁支末端有备注；主干上也有备注
@@ -27,15 +27,12 @@ globalThis.fetch = async (url) => {
   return new Response("<html>");
 };
 const env = (c) => ({ TP_DASHBOARD_URL: "https://d.test", TPQ_CONCURRENCY: c });
-test("parallel gives the same card and is much faster", async () => {
+test("parallel labelled-descendant search gives the same result and is much faster", async () => {
   setJsonCacheLimits({ ttlMs: 120000, max: 20000 });
-  clearJsonCache(); clearCutsCache(); fetches = 0;
-  let t = Date.now(); const a = await ownerQuery(env(1), spine[2]); const seq = Date.now() - t; const f1 = fetches;
-  clearJsonCache(); clearCutsCache(); fetches = 0;
-  t = Date.now(); const b = await ownerQuery(env(16), spine[2]); const par = Date.now() - t; const f2 = fetches;
-  t = Date.now(); const c = await ownerQuery(env(16), spine[2]); const warm = Date.now() - t;
-  console.log({ notes: Object.keys(NOTES).length, seq, par, warm, f1, f2 });
-  assert.equal(a, b); assert.equal(b, c);
-  assert.match(a, /大区/);
-  assert.ok(par * 4 < seq, "parallel at least 4x faster");
+  const run = async (c) => { clearJsonCache(); clearCutsCache(); fetches = 0; const t = Date.now(); const k = await nearestLabelledDescendants(env(c), spine[2], Object.fromEntries(Object.entries(NOTES).map(([a, v]) => [a, v.note]))); return { k, ms: Date.now() - t, f: fetches }; };
+  const s1 = await run(1), s16 = await run(16);
+  console.log({ notes: Object.keys(NOTES).length, seq: s1.ms, par: s16.ms, f1: s1.f, f2: s16.f });
+  assert.deepEqual(s1.k.map((x) => x.address).sort(), s16.k.map((x) => x.address).sort());
+  assert.ok(s1.k.length > 0);
+  assert.ok(s16.ms * 4 < s1.ms, "parallel at least 4x faster");
 });
