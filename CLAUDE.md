@@ -32,4 +32,4 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - Worker：设置了 `TPQ_SERVER_URL` 时，群查询和主人私聊查询先调服务器（`src/tpq-remote.js`，15 秒超时），失败退回本地计算。授权、限流、日报、结算推送仍在 Worker。
 - 服务器资源上限：内存 200M、CPU 50%、Nice 10（同机有 sniper-dash / sniper-night / openmausbot，不能影响它们）。
 - 更新服务器代码：main 合并后 Worker 自动部署时会把代码包打进 Worker（`server/build-bundle.sh` → `/tpq/bundle`，需 `x-tpq-key`），服务器上按 `server/install.sh` 顶部的第 1 条命令重新下载安装即可。
-- 看板备注密钥在服务器 `/etc/tpq/notes_token`，由用户自己输入（`install.sh set-notes-token`）。
+- 服务器上不放看板备注密钥：备注经 Worker 的 `/tpq/notes`（需 `x-tpq-key`，Worker 用自己的 `TP_NOTES_TOKEN` 代读）读取。可选：`install.sh set-notes-token` 后服务器直接读。

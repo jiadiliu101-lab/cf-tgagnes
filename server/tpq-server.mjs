@@ -9,7 +9,7 @@
 //
 // 配置（环境变量；systemd LoadCredential 的文件放在 $CREDENTIALS_DIRECTORY 下，优先读文件）：
 //   TPQ_PORT=8790  TPQ_HOST=0.0.0.0  TP_DASHBOARD_URL=https://tp-dashboard-aeg.pages.dev
-//   凭据文件：tpq_key（与 Worker 共用的访问密钥）、notes_token（看板备注读取密钥）、tls_cert、tls_key
+//   凭据文件：tpq_key（与 Worker 共用的访问密钥）、notes_token（可选：看板备注密钥；没有时经 Worker /tpq/notes 读）、tls_cert、tls_key
 //   没有 tls_cert/tls_key 时只监听 127.0.0.1（纯 HTTP，仅本机测试用）。
 
 import http from "node:http";
@@ -152,7 +152,12 @@ export function startServer() {
     TP_DASHBOARD_URL: process.env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev",
     TP_NOTES_TOKEN: cred("notes_token", "TP_NOTES_TOKEN"),
   };
-  if (!env.TP_NOTES_TOKEN) log("warning: no notes_token, notes may be unreadable");
+  if (!env.TP_NOTES_TOKEN) {
+    // 没有备注密钥：经 Worker 代读（同一个访问密钥）
+    env.TP_NOTES_URL = process.env.TP_NOTES_URL || "https://cf-tgagnes.jiadiliu101.workers.dev/tpq/notes";
+    env.TP_NOTES_URL_KEY = key;
+    log("notes via", env.TP_NOTES_URL);
+  }
   const port = Number(process.env.TPQ_PORT || 8790);
   const certP = credPath("tls_cert", "TPQ_TLS_CERT");
   const keyP = credPath("tls_key", "TPQ_TLS_KEY");
