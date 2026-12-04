@@ -4,7 +4,7 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 
 ## 时间
 - 用户说的时间都是 **北京时间（UTC+8）**，用户电脑在 UTC+7。
-- cron：UTC 16:00 / 16:10 / 16:20 = 北京 00:00 / 00:10 / 00:20。
+- cron：只有一个 `*/10 * * * *`（2026-12-04 起）。日报 / 结算推送 / store 清理只在 UTC 16:00 / 16:10 / 16:20 = 北京 00:00 / 00:10 / 00:20 跑（`isDailyReportCron`、`isSettleCron` 按 scheduledTime 判断）；账号免费套餐总共 5 个 cron。
 
 ## 日报规则（2026-12-04 修复后）
 - 日报统计北京当天 00:00:00–23:59:59，必须用看板 **定格后的日结快照**。00:00 / 00:10 只用快照；00:20 才用实时数据兜底（`isDailyReportCron`、`isFinalAttempt`）。有已发送锁，防重复发。
@@ -33,3 +33,7 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 服务器资源上限：内存 200M、CPU 50%、Nice 10（同机有 sniper-dash / sniper-night / openmausbot，不能影响它们）。
 - 更新服务器代码：main 合并后 Worker 自动部署时会把代码包打进 Worker（`server/build-bundle.sh` → `/tpq/bundle`，需 `x-tpq-key`），服务器上按 `server/install.sh` 顶部的第 1 条命令重新下载安装即可。
 - 服务器上不放看板备注密钥：备注经 Worker 的 `/tpq/notes`（需 `x-tpq-key`，Worker 用自己的 `TP_NOTES_TOKEN` 代读）读取。可选：`install.sh set-notes-token` 后服务器直接读。
+
+## 求购补单提醒（2026-12-04 起，`src/tp-buy-watch.mjs`）
+- 每 10 分钟查一次：新合约里出价 ≥ 指导价（链上 `market(TP)`，buy_order `0xcbb4…9Ef5`）、仍在挂的 TP 求购单，剩余合计 < 100 TP（`BUY_WATCH_MIN_TP` 可改）时给主人发一条提醒。
+- 只提醒一次：状态存在 store 的 `buywatch:state`；补回门槛以上后，下次再低于才再提醒。订单来自看板 `/v2/data-core.json`。
