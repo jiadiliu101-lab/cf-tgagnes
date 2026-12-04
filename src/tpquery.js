@@ -320,7 +320,9 @@ export function formatQuery(a, S = STR_ZH, date) {
     `${S.personalPending}${sep}${tok(a.personalPendingUsdt, a.personalPendingTp)}`,
     `${S.teamIn}${sep}${brk(a.teamUsdt, a.teamNodeUsdt, a.teamSubUsdt)}`,
     `${S.daqu}${sep}${f(a.daquUsdt)} U`,
-    `${S.xiaoqu}${sep}${f(a.xiaoquUsdt)} U`,
+    a.xiaoquNodeUsdt != null && a.xiaoquSubUsdt != null
+      ? `${S.xiaoqu}${sep}${brk(a.xiaoquUsdt, a.xiaoquNodeUsdt, a.xiaoquSubUsdt)}`
+      : `${S.xiaoqu}${sep}${f(a.xiaoquUsdt)} U`,
   ];
   if (a.todayUmbrellaUsdt != null && a.todayUmbrellaUsdt !== "") lines.push(`${S.todayIn}${sep}${f(a.todayUmbrellaUsdt)} U`);
   if (a.todayUmbrellaReg != null && a.todayUmbrellaReg !== "") lines.push(`${S.todayReg}${sep}${f(a.todayUmbrellaReg, 0)} ${S.people}`);
@@ -456,11 +458,29 @@ export async function nearestLabelledDescendants(env, addr, notes, ancestorSet) 
   return maximalCuts(cands);
 }
 
+const isNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v));
+
 export async function attachXiaoqu(env, rec, notes, ancestorSet) {
   const n = notes || await getNotes(env);
   const kids = await nearestLabelledDescendants(env, rec && rec.address, n, ancestorSet);
   const daqu = daquUsdt(kids);
-  return { ...rec, daquUsdt: daqu, xiaoquUsdt: (Number(rec && rec.teamUsdt) || 0) - daqu };
+  const out = { ...rec, daquUsdt: daqu, xiaoquUsdt: (Number(rec && rec.teamUsdt) || 0) - daqu };
+  // 小区拆成 1000U股东 + 认购：伞下各项 − 大区团队（个人+伞下）各项。数据里没有拆分字段时不拆。
+  if (isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt)) {
+    let n = 0, sub = 0;
+    for (const c of kids || []) {
+      n += (Number(c.personalNodeUsdt) || 0) + (Number(c.teamNodeUsdt) || 0);
+      sub += (Number(c.personalSubUsdt) || 0) + (Number(c.teamSubUsdt) || 0);
+    }
+    const xn = Number(rec.teamNodeUsdt) - n;
+    const xs = Number(rec.teamSubUsdt) - sub;
+    // 只有两项都不为负、且相加正好等于小区合计时才显示拆分；数据对不上就只显示合计。
+    if (xn > -0.005 && xs > -0.005 && Math.abs(xn + xs - out.xiaoquUsdt) < 0.01) {
+      out.xiaoquNodeUsdt = xn;
+      out.xiaoquSubUsdt = xs;
+    }
+  }
+  return out;
 }
 
 export function notesSig(notes) {
