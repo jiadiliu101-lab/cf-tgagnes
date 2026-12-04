@@ -358,7 +358,7 @@ function safeLog(...parts) {
  */
 function isFinalAttempt(event) {
   const cron = String(event?.cron || "");
-  if (cron) return cron === "20 16 * * *";
+  if (cron && cron !== "*/10 * * * *") return cron === "20 16 * * *";
   if (event?.scheduledTime == null) return true; // 手动触发：不等待
   const d = new Date(Number(event.scheduledTime));
   return d.getUTCHours() !== 16 || d.getUTCMinutes() >= 20;
