@@ -464,7 +464,7 @@ const isNum = (v) => v !== null && v !== undefined && v !== "" && Number.isFinit
  * 大区 / 小区（2026-12-05 用户定的规则）：
  *   大区 = 业绩最大的一条直推线（该直推本人 + 其伞下），随业绩变化自动切换；
  *   小区 = 伞下 − 大区（其余直推线之和）；
- *   直推不足 2 条（一条线下去或没有直推）时，大区、小区都为 0。
+ *   只有 1 个直推（一条线下去）时整个伞下都是大区、小区 0；没有直推时大区、小区都为 0。
  * 只用地址文件里的 directs（看板已按 个人+伞下 从大到小排好，最多 50 条，最大那条一定在内）和 directsTotal。
  * 小区再拆 1000U股东 + 认购；两项有负数或相加不等于小区合计时不拆。
  */
@@ -473,7 +473,7 @@ export function bigLegSplit(rec) {
   const total = isNum(rec && rec.directsTotal) ? Number(rec.directsTotal) : directs.length;
   const out = { daquUsdt: 0, xiaoquUsdt: 0, bigLeg: null };
   const splitOk = isNum(rec && rec.teamNodeUsdt) && isNum(rec && rec.teamSubUsdt);
-  if (total < 2 || !directs.length) {
+  if (total < 1 || !directs.length) {
     if (splitOk) { out.xiaoquNodeUsdt = 0; out.xiaoquSubUsdt = 0; }
     return out;
   }
