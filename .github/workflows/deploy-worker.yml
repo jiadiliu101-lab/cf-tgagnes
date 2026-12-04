@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 22
       - name: 日报 / 结算 / 查询服务器单元测试
-        run: node --test test/settle-push.test.mjs test/tpq-server.test.mjs
+        run: node --test test/settle-push.test.mjs test/tpq-server.test.mjs test/tpq-perf.test.mjs
       - name: 部署前的版本（回滚用）
         run: npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -40
       - name: 打包查询服务器代码（服务器从 /tpq/bundle 下载）

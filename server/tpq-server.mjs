@@ -17,14 +17,17 @@ import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { pickQueryRoot, scopedQuery, ownerQuery, getAddr, loadNotes, grantRoots } from "../src/tpquery.js";
+import { pickQueryRoot, scopedQuery, ownerQuery, getAddr, loadNotes, grantRoots, setJsonCacheLimits } from "../src/tpquery.js";
 import { STR_ZH, STR_KEYS } from "../src/csrelay.js";
 
 const ADDR_FULL = /^0x[0-9a-fA-F]{40}$/;
 export const MAX_BODY = 16 * 1024;
 export const MAX_ACTIVE = 4; // 同时计算的查询数
 export const MAX_QUEUE = 20; // 排队上限，超过直接 503，让 Worker 退回本地
-export const WARM_CONCURRENCY = 12;
+export const WARM_CONCURRENCY = 16;
+export const QUERY_CONCURRENCY = 16; // 大区/小区里并行判断备注地址
+// 常驻进程：地址文件缓存 2 分钟（看板每 10 分钟刷新一次），最多 20000 个。
+setJsonCacheLimits({ ttlMs: 120 * 1000, max: 20000 });
 
 function cred(name, envName) {
   const dir = process.env.CREDENTIALS_DIRECTORY;
@@ -151,6 +154,7 @@ export function startServer() {
   const env = {
     TP_DASHBOARD_URL: process.env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev",
     TP_NOTES_TOKEN: cred("notes_token", "TP_NOTES_TOKEN"),
+    TPQ_CONCURRENCY: QUERY_CONCURRENCY,
   };
   if (!env.TP_NOTES_TOKEN) {
     // 没有备注密钥：经 Worker 代读（同一个访问密钥）
@@ -174,6 +178,10 @@ export function startServer() {
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;
   server.listen(port, host, () => log("tpq-server listening", host + ":" + port, certP ? "https" : "http"));
+  // 后台每 90 秒预取一次备注地址文件，查询时大多直接命中缓存。
+  const tick = () => warm(env).catch(() => {});
+  tick();
+  setInterval(tick, 90 * 1000).unref();
   return server;
 }
 

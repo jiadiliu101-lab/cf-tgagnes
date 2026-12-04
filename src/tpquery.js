@@ -179,8 +179,14 @@ export function agnesBotId(env) {
 // 免费套餐一次请求最多 50 次子请求：同一地址/今日文件 60 秒内只取一次（isolate 内存缓存）。
 // fetch 同时带 cf.cacheTtl 60（边缘缓存，不另占子请求）。5xx 不缓存；抛错不写入 isolate。
 const jsonCache = new Map();
-const JSON_CACHE_TTL = 60 * 1000;
-const JSON_CACHE_MAX = 400;
+let JSON_CACHE_TTL = 60 * 1000;
+let JSON_CACHE_MAX = 400;
+const jsonInflight = new Map(); // 同一地址并发请求只拉一次
+/** 查询服务器（常驻进程）用更大的缓存；Worker 保持默认。 */
+export function setJsonCacheLimits({ ttlMs, max } = {}) {
+  if (Number(ttlMs) > 0) JSON_CACHE_TTL = Number(ttlMs);
+  if (Number(max) > 0) JSON_CACHE_MAX = Number(max);
+}
 let notesCache = { at: 0, data: null, ok: false };
 export function clearJsonCache() {
   jsonCache.clear();
@@ -192,7 +198,11 @@ async function getJson(env, path, ttl = 60) {
     const k = base(env) + path;
     const hit = jsonCache.get(k);
     if (hit && Date.now() - hit.at < JSON_CACHE_TTL) return hit.v;
-    const v = await getJsonRaw(env, path, ttl);
+    if (jsonInflight.has(k)) return jsonInflight.get(k);
+    const p = getJsonRaw(env, path, ttl);
+    jsonInflight.set(k, p);
+    let v;
+    try { v = await p; } finally { jsonInflight.delete(k); }
     if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.delete(jsonCache.keys().next().value);
     jsonCache.set(k, { at: Date.now(), v });
     return v;
@@ -418,26 +428,31 @@ export async function nearestLabelledDescendants(env, addr, notes, ancestorSet) 
   ancestors.add(addr);
   const selfTeam = self && Number.isFinite(Number(self.teamCount)) && self.teamCount != null ? Number(self.teamCount) : null;
   const selfDepth = self && Number.isFinite(Number(self.teamDepth)) && self.teamDepth != null ? Number(self.teamDepth) : null;
-  for (const naddr of Object.keys(notes || {})) {
-    if (naddr === addr || ancestors.has(naddr)) continue;
+  // 每个备注地址独立判断；Worker 默认逐个（并发 1），查询服务器设置 env.TPQ_CONCURRENCY 并行。
+  const check = async (naddr) => {
+    if (naddr === addr || ancestors.has(naddr)) return null;
     const rec = await getAddr(env, naddr);
-    if (!rec) continue;
-    if (selfTeam != null && rec.teamCount != null && Number.isFinite(Number(rec.teamCount)) && Number(rec.teamCount) >= selfTeam) continue;
-    if (selfDepth != null && rec.teamDepth != null && Number.isFinite(Number(rec.teamDepth)) && Number(rec.teamDepth) >= selfDepth && selfDepth > 0) continue;
+    if (!rec) return null;
+    if (selfTeam != null && rec.teamCount != null && Number.isFinite(Number(rec.teamCount)) && Number(rec.teamCount) >= selfTeam) return null;
+    if (selfDepth != null && rec.teamDepth != null && Number.isFinite(Number(rec.teamDepth)) && Number(rec.teamDepth) >= selfDepth && selfDepth > 0) return null;
     const ups = (rec.uplines || []).map((x) => String(x).toLowerCase());
     const idx = ups.indexOf(addr);
-    if (idx >= 0) {
-      cands.push({ address: naddr, chain: ups.slice(0, idx + 1), ...cutMetrics(rec) });
-      continue;
-    }
+    if (idx >= 0) return { address: naddr, chain: ups.slice(0, idx + 1), ...cutMetrics(rec) };
     // 前 10 个上级已碰到本地址的祖先，却没碰到本地址：是旁支/堂兄，不必再 hop。
-    if (ups.some((u) => ancestors.has(u))) continue;
+    if (ups.some((u) => ancestors.has(u))) return null;
     // 后代最多在 teamDepth 层内。深度 ≤ 10 时必然出现在本文件 uplines 里，没有就不是后代。
-    if (selfDepth != null && selfDepth > 0 && selfDepth <= 10) continue;
+    if (selfDepth != null && selfDepth > 0 && selfDepth <= 10) return null;
     const cap = selfDepth != null && selfDepth > 0 ? Math.max(1, Math.ceil(selfDepth / 10)) : 4;
     const r = await collectUplines(env, rec, { stopAt: addr, stopSet: ancestors, maxHops: cap });
-    if (r.found && r.root === addr) cands.push({ address: naddr, chain: r.chain, ...cutMetrics(rec) });
-  }
+    return r.found && r.root === addr ? { address: naddr, chain: r.chain, ...cutMetrics(rec) } : null;
+  };
+  const list = Object.keys(notes || {});
+  const found = new Array(list.length).fill(null);
+  const conc = Math.max(1, Math.min(32, Number(env && env.TPQ_CONCURRENCY) || 1));
+  let next = 0;
+  const run = async () => { while (next < list.length) { const i = next++; found[i] = await check(list[i]); } };
+  await Promise.all(Array.from({ length: Math.min(conc, list.length || 1) }, run));
+  for (const c of found) if (c) cands.push(c);
   return maximalCuts(cands);
 }
 
