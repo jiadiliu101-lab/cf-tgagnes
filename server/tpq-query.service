@@ -1,0 +1,34 @@
+[Unit]
+Description=TP 业绩查询服务（给 cf-tgagnes Worker 做重计算；只读看板，不写数据）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/tpq-query
+ExecStart=/usr/bin/env node --max-old-space-size=150 /opt/tpq-query/server/tpq-server.mjs
+Environment=TPQ_PORT=8790
+Environment=TPQ_HOST=0.0.0.0
+Environment=TP_DASHBOARD_URL=https://tp-dashboard-aeg.pages.dev
+# 密钥和证书通过 systemd 凭据传入（/etc/systemd/system/tpq-query.service.d/10-creds.conf），文件只有本服务能读。
+Restart=always
+RestartSec=5
+
+# 资源上限：保证不挤占同机的看板和交易程序
+MemoryMax=200M
+MemoryHigh=160M
+CPUQuota=50%
+Nice=10
+IOSchedulingClass=idle
+TasksMax=64
+
+# 加固
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/opt/tpq-query
+
+[Install]
+WantedBy=multi-user.target

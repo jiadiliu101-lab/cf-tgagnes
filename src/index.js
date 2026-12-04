@@ -107,6 +107,14 @@ export default {
       return new Response("ok");
     }
 
+    // 给自己的查询服务器下载代码包（tar.gz 的 base64，部署时由 server/build-bundle.sh 生成）。必须带 AGPROXY_KEY。
+    if (request.method === "GET" && url.pathname === "/tpq/bundle") {
+      if (!env.AGPROXY_KEY || !safeEqual(request.headers.get("x-tpq-key") || "", env.AGPROXY_KEY)) return new Response("forbidden", { status: 403 });
+      const { default: b64 } = await import("./tpq-bundle.js");
+      if (!b64) return new Response("no bundle", { status: 404 });
+      return new Response(b64, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    }
+
     if (request.method === "POST" && url.pathname === "/webhook") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
       if (!safeEqual(got, env.WEBHOOK_SECRET || "")) {
