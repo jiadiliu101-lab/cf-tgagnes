@@ -333,7 +333,7 @@ test("maximalCuts / subtractCuts / blockedByCuts", () => {
   assert.equal(blockedByCuts("c", ["b", "a", "root"], cuts), true);
   assert.equal(blockedByCuts("a", ["root"], cuts), false);
   assert.deepEqual(cutsUnder("a", "root", cuts).map((c) => c.address), ["b"]);
-  assert.match(formatCutsSummary({ rootLabel: "小区根", cuts: [{ label: "大区人" }], labelledExcluded: 3 }), /根标签「小区根」.*伞下一级标签地址 3 个（顶层 1 个：大区人；标签只用于大区\/小区，不限制查询）/);
+  assert.match(formatCutsSummary({ rootLabel: "小区根", cuts: [{ label: "大区人" }], labelledExcluded: 3 }), /根标签「小区根」.*伞下一级标签地址 3 个（顶层 1 个：大区人；这些地址及其伞下本群查不到）/);
 });
 
 test("note-prefix: 二级/三级/L2/L3 are lower-level; all other notes are first-level", () => {
@@ -398,18 +398,18 @@ test("group scope: any address under a bound root is queryable; tags do not cut;
   assert.match(gtxt, /伞下无其他一级标签/);
   assert.doesNotMatch(gtxt, /二级人|另一大区/);
 
-  // group rooted at line root: first-level tags no longer block queries; 伞下 and 大区/小区 unchanged
+  // group rooted at line root: first-level tags under the root cut access (the tag and its 伞下); 伞下 and 大区/小区 unchanged
   clearCutsCache();
   await handleGrantAdmin(env, "/rebind " + GID + " " + A[0], d);
   d.sent.length = 0;
   await handleAgnesQueryUpdate(gmsg(47, A[1]), env, d);
   assert.match(d.sent.at(-1).text, /地址：/);
   await handleAgnesQueryUpdate(gmsg(48, A[3]), env, d);
-  assert.match(d.sent.at(-1).text, /地址：/, "tagged first-level under the bound root is now queryable");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "tagged first-level under the bound root is refused");
   await handleAgnesQueryUpdate(gmsg(49, A[5]), env, d);
-  assert.match(d.sent.at(-1).text, /地址：/, "address under a tag beneath the bound root is queryable");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "address under a first-level tag beneath the bound root is refused");
   await handleAgnesQueryUpdate(gmsg(50, B), env, d);
-  assert.match(d.sent.at(-1).text, /地址：/, "side-branch tagged address under the same root is queryable");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "side-branch first-level tagged address under the same root is refused");
   await handleAgnesQueryUpdate(gmsg(51, A[0]), env, d);
   const rootOut = d.sent.at(-1).text;
   // 全量伞下 500 = 大区 (10+200)+(30+40)=280 + 小区 220
@@ -636,7 +636,7 @@ test("bind adds roots, unbind removes, cap 20, lookup uses nearest, outside all 
   await handleAgnesQueryUpdate(gmsg(44, A[2]), env, d);
   assert.match(d.sent.at(-1).text, /个人入金/);
   await handleAgnesQueryUpdate(gmsg(44, A[4]), env, d);
-  assert.match(d.sent.at(-1).text, /个人入金/, "under A[0] even if a first-level tag sits above it; tags no longer cut access");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "under a first-level tag beneath root A[0]: cut");
   delete NOTES[A[3]];
   clearCutsCache();
 

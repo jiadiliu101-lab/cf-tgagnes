@@ -57,7 +57,7 @@ test("16 roots + 15 tagged + deep chain: one group query stays well under 50 sub
   assert.ok(total <= 40, "subrequests used: " + total);
 });
 
-test("tags under a bound root do not cut access; addresses above a lower bound root are refused", async () => {
+test("first-level tags under a bound root cut access; 二级 and tags above root do not; addresses above a lower bound root are refused", async () => {
   clearCutsCache();
   for (const k of Object.keys(NOTES)) delete NOTES[k];
   const d = mkDeps();
@@ -71,13 +71,25 @@ test("tags under a bound root do not cut access; addresses above a lower bound r
   clearCutsCache();
   await handleAgnesQueryUpdate(gmsg(C[20]), env, d);
   assert.match(d.sent.at(-1).text, /个人入金/);
-  // first-level tag between root and target: also answered (tags no longer cut)
+  // 三级 tag: still answered
+  NOTES[C[15]] = { note: "三级：李四" };
+  clearCutsCache();
+  await handleAgnesQueryUpdate(gmsg(C[20]), env, d);
+  assert.match(d.sent.at(-1).text, /个人入金/);
+  // first-level tag with the same text as the root's own tag: same team, not cut
+  NOTES[root] = { note: "谦哥" };
+  NOTES[C[15]] = { note: "谦哥" };
+  clearCutsCache();
+  await handleAgnesQueryUpdate(gmsg(C[20]), env, d);
+  assert.match(d.sent.at(-1).text, /个人入金/, "same label as root is not a cut");
+  delete NOTES[root];
+  // first-level tag between root and target: cut (the tag and everything under it)
   NOTES[C[15]] = { note: "一级切断" };
   clearCutsCache();
   await handleAgnesQueryUpdate(gmsg(C[20]), env, d);
-  assert.match(d.sent.at(-1).text, /个人入金/, "address under a first-level tag beneath the bound root is answered");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "address under a first-level tag beneath the bound root is refused");
   await handleAgnesQueryUpdate(gmsg(C[15]), env, d);
-  assert.match(d.sent.at(-1).text, /个人入金/, "the tagged address itself under the bound root is answered");
+  assert.equal(d.sent.at(-1).text, NO_PERM, "the first-level tagged address itself is refused");
   await handleAgnesQueryUpdate(gmsg(C[12]), env, d);
   assert.match(d.sent.at(-1).text, /个人入金/);
   await handleAgnesQueryUpdate(gmsg(root), env, d);
@@ -87,7 +99,7 @@ test("tags under a bound root do not cut access; addresses above a lower bound r
   clearCutsCache();
   d.sent.length = 0;
   await handleAgnesQueryUpdate(gmsg(C[20]), env, d);
-  assert.match(d.sent.at(-1).text, /个人入金/, "still in the lower root's subtree");
+  assert.match(d.sent.at(-1).text, /个人入金/, "bound directly to the first-level address: its own subtree is answered");
   await handleAgnesQueryUpdate(gmsg(C[10]), env, d);
   assert.equal(d.sent.at(-1).text, NO_PERM, "address above a group's lower bound root is refused");
   await handleAgnesQueryUpdate(gmsg(C[12]), env, d);
