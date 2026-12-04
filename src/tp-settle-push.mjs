@@ -447,7 +447,7 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
 export function isSettleCron(event) {
   const cron = String(event?.cron || "");
   if (/^(0|10|20) 16 \* \* \*$/.test(cron)) return true;
-  if (cron) return false;
+  if (cron && cron !== "*/10 * * * *") return false;
   const d = new Date(Number(event?.scheduledTime || Date.now()));
   return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
 }
@@ -457,7 +457,7 @@ export function isSettleCron(event) {
 export function isDailyReportCron(event) {
   const cron = String(event?.cron || "");
   if (/^(0|10|20) 16 \* \* \*$/.test(cron)) return true;
-  if (cron) return false;
+  if (cron && cron !== "*/10 * * * *") return false;
   const d = new Date(Number(event?.scheduledTime || Date.now()));
   return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
 }

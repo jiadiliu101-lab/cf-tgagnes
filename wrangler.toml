@@ -22,7 +22,8 @@ tag = "v1"
 new_sqlite_classes = ["BotStore"]
 
 [triggers]
-# 16:00 UTC = Beijing 00:00: 链上日报, and 结算 text push after the previous Beijing day is frozen.
-# 16:10 / 16:20 UTC: retry the 结算 push once if the snapshot was not frozen yet. Sent lock prevents duplicates.
-# Account free plan allows 5 crons total (this worker uses 3; tp-refresh-cron and wxlh-api use the others).
-crons = ["0 16 * * *", "10 16 * * *", "20 16 * * *"]
+# 每 10 分钟一次（一个 cron 表达式）：
+# - 求购补单提醒每次都查（src/tp-buy-watch.mjs）。
+# - 日报 / 结算推送只在 16:00、16:10、16:20 UTC（北京 00:00、00:10、00:20）跑，判断见 isDailyReportCron / isSettleCron。
+# 账号免费套餐总共 5 个 cron（本 Worker 用 1 个；tp-refresh-cron、wxlh-api 各 1 个）。
+crons = ["*/10 * * * *"]

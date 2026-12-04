@@ -10,7 +10,8 @@ import { geminiGenerate, GEMINI_SYSTEM, friendlyGeminiError } from "./gemini.js"
 import { agnesJson, agnesGet, friendlyAgnesError, validRelayUrl, isRelayPending, isRelaySettled, parseAgnesHttp } from "./agnes.js";
 import { nvidiaGenerate, NVIDIA_SYSTEM, friendlyNvidiaError } from "./nvidia.js";
 import { tpRoute, handleTp } from "./tp.js";
-import { runDailyReportCron, storeLock, kvLock } from "./tp-daily-report.mjs";
+import { runDailyReportCron, storeLock, kvLock, sendMessageOnly, DEFAULT_CHAT_ID as TP_DEFAULT_CHAT_ID } from "./tp-daily-report.mjs";
+import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
@@ -262,9 +263,11 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
+    // cron 每 10 分钟一次：日报/结算/清理只在北京 00:00、00:10、00:20 跑（和原来一样），求购补单提醒每次都查。
+    if (isDailyReportCron(event)) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
     if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
+    ctx.waitUntil(runTpBuyWatch(env));
   },
 };
 
@@ -2015,7 +2018,28 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || k === "buywatch:state" ? k : null;
+}
+
+async function runTpBuyWatch(env) {
+  try {
+    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+    const base = String(env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev").replace(/\/+$/, "");
+    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+    const r = await runBuyWatch({
+      lock,
+      threshold: Number(env.BUY_WATCH_MIN_TP || DEFAULT_THRESHOLD_TP),
+      fetchCore: async () => { const res = await fetch(base + "/v2/data-core.json", { signal: AbortSignal.timeout(15_000) }); if (!res.ok) throw new Error("core " + res.status); return res.json(); },
+      readGuide: () => readGuidePrice(),
+      send: text => sendMessageOnly(token, chatId, text),
+    });
+    if (r?.sent || r?.error) safeLog("buy-watch", JSON.stringify(r).slice(0, 160));
+    return r;
+  } catch (e) {
+    safeLog("buy-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "cron-threw" };
+  }
 }
 
 async function runTpDailyReport(event, env) {
