@@ -82,7 +82,7 @@ test("server: strings are sanitised", () => {
 const OWNER = "6911005579";
 const GID = "-1005804730608";
 function mkDeps() {
-  const mem = new Map();
+  const mem = new Map([["tpq:x:cfg:settings", { texts: { prefix: "" } }]]); // 旧测试逐字比对回复：关掉开场白（开场白另有测试）
   const storage = { get: async (k) => mem.get(k), put: async (k, v) => { mem.set(k, JSON.parse(JSON.stringify(v))); }, delete: async (k) => mem.delete(k), list: async ({ prefix }) => new Map([...mem].filter(([k]) => k.startsWith(prefix))) };
   const sent = [];
   return { sent, store: (p, b) => grantStore(storage, p, b), tg: async (method, payload) => { sent.push({ method, ...payload }); return { ok: true }; } };

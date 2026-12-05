@@ -18,7 +18,7 @@ import {
 } from "./csrelay.js";
 import { remoteQuery, remotePeriod } from "./tpq-remote.js";
 import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
-import { loadSettings, handleSettingsDm, localText } from "./bot-settings.js";
+import { loadSettings, handleSettingsDm, localText, withPrefix } from "./bot-settings.js";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
@@ -871,9 +871,22 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
   // 给非主人的消息一律过滤；只有发到主人私聊的消息原样发
   const deps = {
     ...rawDeps,
-    tg: (method, payload) => {
+    tg: async (method, payload) => {
       if (method !== "sendMessage") return rawDeps.tg(method, payload);
       const toOwner = String(payload.chat_id) === ownerId(env);
+      if (!toOwner && /^-/.test(String(payload.chat_id)) && typeof payload.text === "string") {
+        // 群里的每条回复加开场白（私聊 /设置 里的「开场白」，可关闭）；外语按本群最近的语言翻译并缓存
+        try {
+          const cfg = await loadSettings(rawDeps, env);
+          if (cfg.texts.prefix) {
+            // 用本群这次提问识别出的语言（resolveLang 每次提问都会记下）；没有就中文
+            const last = await rawDeps.store("/tpq/kv/get", { key: "lang:" + payload.chat_id }).catch(() => null);
+            const lang = (last && last.value) || "Chinese";
+            const pre = await localText(rawDeps, lang, cfg.texts.prefix, translate).catch(() => cfg.texts.prefix);
+            payload = { ...payload, text: withPrefix(pre, payload.text) };
+          }
+        } catch { /* 开场白失败不影响正文 */ }
+      }
       return rawDeps.tg(method, toOwner ? { ...payload, link_preview_options: { is_disabled: true }, disable_web_page_preview: true } : plainPayload(payload));
     },
   };

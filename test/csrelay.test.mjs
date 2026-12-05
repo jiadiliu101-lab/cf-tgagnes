@@ -16,7 +16,7 @@ globalThis.fetch = async (url) => {
 };
 
 function mk(llmFn) {
-  const mem = new Map(); let mid = 100;
+  const mem = new Map([["tpq:x:cfg:settings", { texts: { prefix: "" } }]]); let mid = 100; // 旧测试逐字比对回复：关掉开场白（开场白另有测试）
   const storage = { get: async (k) => mem.get(k), put: async (k, v) => { mem.set(k, JSON.parse(JSON.stringify(v ?? null))); }, delete: async (k) => mem.delete(k), list: async ({ prefix }) => new Map([...mem].filter(([k]) => k.startsWith(prefix))) };
   const sent = []; const llmCalls = [];
   const d = {

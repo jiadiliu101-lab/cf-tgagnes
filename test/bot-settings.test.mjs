@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleSettingsDm, loadSettings, mergeSettings, validateChange, DEFAULT_TEXTS } from "../src/bot-settings.js";
+import { handleSettingsDm, loadSettings, mergeSettings, validateChange, DEFAULT_TEXTS, withPrefix } from "../src/bot-settings.js";
 import { handleAgnesQueryUpdate, grantStore } from "../src/tpquery.js";
 
 function mkStore() {
@@ -72,6 +72,7 @@ test("说人话：想改固定规则 → 拒绝；普通聊天 / 带地址 → �
 });
 
 // ---- 设置在群里生效 ----
+const PREFIX = "领导，我是Tokenplus AI官方客服小狸，很高兴为您服务！";
 const OWNER = "6911005579", GID = "-1001234567890", ROOT = "0x" + "a".repeat(40), OUT = "0x" + "b".repeat(40);
 const REC = { address: ROOT, referrer: null, uplines: [], teamCount: 1, personalUsdt: 100, teamUsdt: 1000, teamNodeUsdt: 800, teamSubUsdt: 200 };
 const genv = { ALLOWED_CHAT_ID: OWNER, TELEGRAM_BOT_TOKEN: "111222333:FAKE", TP_DASHBOARD_URL: "https://dash.test", TPQ_SERVER_URL: "https://tpq.test", AGPROXY_KEY: "k".repeat(20), AI_QA: "owner" };
@@ -101,7 +102,7 @@ test("群：私聊改的「不在范围」话术和 AI 开关在群里生效", a
   await handleSettingsDm(genv, d, "/ai 所有成员");
   const r = await handleAgnesQueryUpdate(at(555, OUT + " 昨天新增多少"), genv, d);
   assert.equal(r, "group:ai-period-out-of-scope");
-  assert.equal(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text, "领导，这个地址本群查不到哦");
+  assert.equal(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text, PREFIX + "\n这个地址本群查不到哦", "开场白 + 正文（正文开头的「领导，」去掉）");
 });
 
 test("群：私聊改的限流次数生效，提示用设置里的话术", async () => {
@@ -110,7 +111,7 @@ test("群：私聊改的限流次数生效，提示用设置里的话术", async
   await handleSettingsDm(genv, d, "/限流 每人每分钟 1");
   assert.equal(await handleAgnesQueryUpdate(plain(555, ROOT), genv, d), "group:answered");
   assert.equal(await handleAgnesQueryUpdate(plain(555, ROOT), genv, d), "group:rate-limited");
-  assert.equal(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text, DEFAULT_TEXTS.tooFast);
+  assert.equal(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text, withPrefix(PREFIX, DEFAULT_TEXTS.tooFast));
 });
 
 test("私聊：只有主人的设置会被处理，别人私聊照旧沉默", async () => {
@@ -120,4 +121,43 @@ test("私聊：只有主人的设置会被处理，别人私聊照旧沉默", as
   assert.equal((await loadSettings(d, genv)).aiMode, "owner");
   assert.equal(await handleAgnesQueryUpdate(dm(Number(OWNER), "/ai 所有成员"), genv, d), "dm:settings");
   assert.equal((await loadSettings(d, genv)).aiMode, "all");
+});
+
+test("开场白：默认加在群里每条回复前；私聊不加；「关闭」后不加；可改", async () => {
+  assert.equal(DEFAULT_TEXTS.prefix, PREFIX);
+  assert.equal(withPrefix(PREFIX, "领导，数据正在更新"), PREFIX + "\n数据正在更新");
+  assert.equal(withPrefix(PREFIX, "地址：0x…"), PREFIX + "\n地址：0x…");
+  assert.equal(withPrefix("", "地址：0x…"), "地址：0x…");
+  const d = mkGroup(() => ({ text: "📅" }));
+  await d.store("/tpq/grant/put", { grant: { chatId: GID, title: "测试群", root: ROOT, at: 1 } });
+  await handleAgnesQueryUpdate(plain(555, ROOT), genv, d);
+  const card = d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text;
+  assert.ok(card.startsWith(PREFIX + "\n"), card);
+  assert.ok(d.sent.filter((x) => String(x.chat_id) === OWNER).every((x) => !String(x.text).startsWith(PREFIX)), "发给主人的不加");
+  assert.match(await handleSettingsDm(genv, d, "/话术 开场白 关闭"), /已生效[\s\S]*（不加）/);
+  await handleAgnesQueryUpdate({ ...plain(556, ROOT), update_id: 9 }, genv, d);
+  assert.ok(!d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text.startsWith(PREFIX));
+  await handleSettingsDm(genv, d, "/话术 开场白 您好，我是小狸～");
+  await handleAgnesQueryUpdate({ ...plain(557, ROOT), update_id: 10 }, genv, d);
+  assert.ok(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text.startsWith("您好，我是小狸～\n"));
+});
+
+test("开场白：外语群按本群语言翻译（缓存后不再调用翻译）", async () => {
+  const d = mkGroup(() => ({}));
+  let tr = 0;
+  d.llm = async (s, u) => {
+    if (/Identify the language/.test(s)) return "English";
+    if (/translation engine/.test(s)) { tr++; return /小狸/.test(u) ? "Hello leader, I am Xiaoli, the official Tokenplus AI support. Happy to help!" : "EN:" + u; }
+    if (/translate short UI strings/.test(s)) return null;
+    return null;
+  };
+  await d.store("/tpq/grant/put", { grant: { chatId: GID, title: "测试群", root: ROOT, at: 1 } });
+  await handleAgnesQueryUpdate(plain(555, "please check " + ROOT), genv, d);
+  const t1 = d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text;
+  assert.ok(t1.startsWith("Hello leader, I am Xiaoli"), t1);
+  const before = tr;
+  await handleAgnesQueryUpdate({ ...plain(556, "please check " + ROOT), update_id: 7 }, genv, d);
+  const prefixCalls = tr - before;
+  assert.ok(d.sent.filter((x) => String(x.chat_id) === GID).at(-1).text.startsWith("Hello leader"));
+  assert.ok(prefixCalls <= 3, "开场白译文已缓存");
 });
