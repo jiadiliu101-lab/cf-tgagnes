@@ -14,8 +14,10 @@
 
 import {
   STR_ZH, detectLocal, resolveLang, getStrings, stripBlockedUrls, classifyTokenAddr, replyTokenContract, relayGroupMessage, handleOwnerReply, handleRCommand, pendingList, ensureOwnerMenu, handleKbCommand, faqReport,
+  translate, isZh,
 } from "./csrelay.js";
-import { remoteQuery } from "./tpq-remote.js";
+import { remoteQuery, remotePeriod } from "./tpq-remote.js";
+import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
@@ -622,6 +624,22 @@ export function cutByFirstLevel(addr, chain, root, notes) {
   return false;
 }
 
+/** 和 scopedQuery 同一套范围规则（根伞下 + 一级切断），只回答「能不能查」。给 AI 业绩问答用。 */
+export async function inScope(env, addr, root) {
+  addr = String(addr || "").toLowerCase();
+  root = String(root || "").toLowerCase();
+  const rec = await getAddr(env, addr);
+  if (!rec) return false;
+  let chain = [];
+  if (addr !== root) {
+    const r = await upChain(env, rec, root);
+    if (!r.found) return false;
+    chain = r.chain;
+  }
+  const notes = await getNotesOrThrow(env);
+  return !cutByFirstLevel(addr, chain, root, notes);
+}
+
 /** 群里按已绑定根的伞下查询；碰到伞下的一级备注地址就切断（该地址及其伞下都查不到）。 */
 export async function scopedQuery(env, addr, root, S = STR_ZH) {
   addr = addr.toLowerCase();
@@ -934,6 +952,14 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
       agnesTg: rawDeps.agnesTg || rawDeps.tg,
     })) return "dm:grant-admin";
     const addrs = [...new Set((text.match(ADDR_G) || []).map((a) => a.toLowerCase()))].slice(0, 5);
+    if (addrs.length === 1 && aiEnabledFor(env, true)) {
+      const pr = await periodForAddrMsg(deps, text).catch(() => null);
+      if (pr) {
+        const res = await remotePeriod(env, { addr: addrs[0], from: pr.from, to: pr.to });
+        await say(res && res.text ? res.text : "查询失败，请稍后再试。");
+        return "dm:owner-ai-period";
+      }
+    }
     if (addrs.length) {
       for (const a of addrs) {
         let out;
@@ -1021,6 +1047,18 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
 
   const lg = await resolveLang(deps, chatId, qtext);
   const S = await getStrings(deps, lg.lang);
+  // AI 业绩问答：地址 + 时间（如「昨天新增多少」）→ 按时间段回答；不在本群范围的地址一律不回复。
+  if (aiEnabledFor(env, isOwner(msg, env))) {
+    const pr = await periodForAddrMsg(deps, qtext).catch(() => null);
+    if (pr) {
+      const res = await remotePeriod(env, { addr: q.addr, from: pr.from, to: pr.to, roots: grantRoots(g) });
+      if (res && res.scope === false) return "group:ai-period-out-of-scope";
+      let text = res && res.text ? res.text : S.failed;
+      if (!isZh(lg.lang)) text = (await translate(deps, text, lg.lang, "Chinese").catch(() => null)) || text;
+      await deps.tg("sendMessage", { chat_id: chatId, text, reply_to_message_id: msg.message_id, allow_sending_without_reply: true, disable_web_page_preview: true });
+      return res ? "group:ai-period" : "group:ai-period-failed";
+    }
+  }
   let out;
   // 先交给自己的服务器算（不受 50 个子请求限制）；不可用时退回本地。
   out = await remoteQuery(env, { mode: "group", addr: q.addr, roots: grantRoots(g), S });

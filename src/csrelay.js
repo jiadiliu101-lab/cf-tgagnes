@@ -1,3 +1,4 @@
+import { aiEnabledFor, classify, bjDate, ASK_ADDR_REPLY, OFFTOPIC_REPLY } from "./ai-qa.js";
 /**
  * Agnes 客服转接 + 多语言（2026-12-02）。
  *  - 群里（已授权群）只有 @本机器人（mention / text_mention）或回复机器人自己的消息时，才做 FAQ /「反馈中」转接。
@@ -392,6 +393,21 @@ export async function relayGroupMessage(env, deps, msg, grant, isOwnerMsg) {
   if (!dup.ok) return "group:relay-dup";
 
   const { lang } = await resolveLang(deps, chatId, text);
+
+  // AI 分类（env.AI_QA 打开时）：业绩问题没写地址 → 请对方补地址；无关话题 → 回「这个问题我需要思考一下！」并转给主人；
+  // 项目问题或分类失败 → 照旧走下面的知识库 / 「反馈中」。
+  if (aiEnabledFor(env, isOwnerMsg)) {
+    const it = await classify(deps, text, bjDate());
+    if (it && (it.type === "perf" || it.type === "other")) {
+      let reply = it.type === "perf" ? ASK_ADDR_REPLY : OFFTOPIC_REPLY;
+      if (!isZh(lang)) reply = (await translate(deps, reply, lang, "Chinese").catch(() => null)) || reply;
+      await deps.tg("sendMessage", { chat_id: chatId, text: reply, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
+      if (it.type === "perf") return "group:ai-ask-addr";
+      if (isOwnerMsg) return "group:ai-offtopic";
+      const fr = await forwardWithAck(env, deps, qmsg, { skipAck: true, tag: "group:ai-offtopic-forward", note: "无关话题，群里已回复「" + OFFTOPIC_REPLY + "」" });
+      return fr === "group:relay-forward-failed" ? "group:ai-offtopic-forward-failed" : "group:ai-offtopic-forward";
+    }
+  }
 
   // 先试 AI 知识库问答：只用主人提供的知识库；没把握就回落到「反馈中」+ 转主人。
   // 主人 @ 或回复机器人时同样走 FAQ（群里给答案）；答不上也不转回私聊，避免自己转给自己。

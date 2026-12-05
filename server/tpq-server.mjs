@@ -6,6 +6,7 @@
 //   GET  /tpq/health                     → {"ok":true}
 //   POST /tpq/query  (header x-tpq-key)  → {"text": "..."}
 //        body {mode:"owner", addr} 或 {mode:"group", addr, roots:[...], S:{文案}}
+//        或 {mode:"period", addr, from, to, roots?:[...]}（AI 业绩问答：按日期段，定格快照相减；带 roots 时按群范围检查）
 //
 // 配置（环境变量；systemd LoadCredential 的文件放在 $CREDENTIALS_DIRECTORY 下，优先读文件）：
 //   TPQ_PORT=8790  TPQ_HOST=0.0.0.0  TP_DASHBOARD_URL=https://tp-dashboard-aeg.pages.dev
@@ -17,7 +18,8 @@ import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { pickQueryRoot, scopedQuery, ownerQuery, getAddr, loadNotes, grantRoots, setJsonCacheLimits } from "../src/tpquery.js";
+import { pickQueryRoot, scopedQuery, ownerQuery, getAddr, loadNotes, grantRoots, setJsonCacheLimits, inScope } from "../src/tpquery.js";
+import { periodDelta, formatPeriod, periodError } from "../src/tpq-period.js";
 import { STR_ZH, STR_KEYS } from "../src/csrelay.js";
 
 const ADDR_FULL = /^0x[0-9a-fA-F]{40}$/;
@@ -95,6 +97,18 @@ export async function runQuery(env, body) {
     const root = await pickQueryRoot(env, addr, roots);
     const text = root ? await scopedQuery(env, addr, root, S) : S.noPerm;
     return { status: 200, json: { text } };
+  }
+  if (mode === "period") {
+    if (Array.isArray(body.roots)) {
+      const roots = grantRoots({ roots: body.roots });
+      const root = roots.length ? await pickQueryRoot(env, addr, roots) : null;
+      if (!root || !(await inScope(env, addr, root))) return { status: 200, json: { text: "", scope: false } }; // 不在本群范围：机器人不回复
+    }
+    const r = await periodDelta(addr, String(body.from || ""), String(body.to || ""), {
+      base: env.TP_DASHBOARD_URL, getAddr: (a) => getAddr(env, a),
+    });
+    if (!r.ok && r.reason === "not-found") return Array.isArray(body.roots) ? { status: 200, json: { text: "", scope: false } } : { status: 200, json: { text: "没找到这个地址（还没绑定或数据未更新）。" } };
+    return { status: 200, json: { text: r.ok ? formatPeriod(addr, r) : periodError(r), ok: r.ok } };
   }
   return { status: 400, json: { error: "bad-mode" } };
 }

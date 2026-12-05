@@ -34,3 +34,29 @@ export async function remoteQuery(env, body, { timeoutMs = TPQ_REMOTE_TIMEOUT_MS
     return null;
   }
 }
+
+/**
+ * AI 业绩问答：按时间段查。返回 {text, scope}：scope === false 表示不在本群可查范围（机器人不回复）；
+ * 服务器不可用返回 null（按时间段的查询只在服务器上算，Worker 不退回本地）。
+ */
+export async function remotePeriod(env, body, { timeoutMs = TPQ_REMOTE_TIMEOUT_MS, fetchImpl } = {}) {
+  const cfg = tpqRemoteConfig(env);
+  if (!cfg) return null;
+  const f = fetchImpl || globalThis.fetch;
+  try {
+    const r = await f(cfg.url + "/tpq/query", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tpq-key": cfg.key },
+      body: JSON.stringify({ ...(body || {}), mode: "period" }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r || !r.ok) return null;
+    const j = await r.json();
+    if (!j || typeof j !== "object") return null;
+    if (j.scope === false) return { text: "", scope: false };
+    const t = typeof j.text === "string" ? j.text : "";
+    return t && t.length <= 4000 ? { text: t, scope: true } : null;
+  } catch {
+    return null;
+  }
+}

@@ -12,6 +12,8 @@ TP_DASHBOARD_URL = "https://tp-dashboard-aeg.pages.dev"
 # 查业绩重计算交给 agnes-relay-2gb 上的 tpq-query（密钥用 AGPROXY_KEY）；不可用时退回本地计算。
 TPQ_SERVER_URL = "https://18-140-17-186.sslip.io:8790"
 TP_GEMINI_MODEL = "gemini-3.5-flash-lite"
+# AI 业绩问答（Agnes）：off / owner（只对主人生效，试用）/ all（所有群成员）
+AI_QA = "owner"
 
 [[durable_objects.bindings]]
 name = "STORE"
