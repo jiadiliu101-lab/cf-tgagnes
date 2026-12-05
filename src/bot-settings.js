@@ -4,13 +4,14 @@
 // 两种改法：命令（/设置 /ai /话术 /限流 /撤销），或直接说人话 → AI 理解 → 列出改动 → 主人回「确认」才生效。
 
 export const DEFAULT_TEXTS = {
+  prefix: "领导，我是Tokenplus AI官方客服小狸，很高兴为您服务！", // 群里每条回复的开场白；设成「关闭」就不加
   noPerm: "领导，这个地址不在本群的查询范围内哦。",
   askAddr: "领导，麻烦把要查询的 0x 地址一起发给我哦，例如：0x… 昨天新增多少",
   failed: "领导，数据正在更新，请稍后再试哦～",
   tooFast: "领导，您问得有点快啦，稍等一会儿再试哦～",
   offtopic: "这个问题我需要思考一下！",
 };
-export const TEXT_NAMES = { noPerm: "不在范围", askAddr: "补地址", failed: "查询失败", tooFast: "太频繁", offtopic: "无关话题" };
+export const TEXT_NAMES = { prefix: "开场白", noPerm: "不在范围", askAddr: "补地址", failed: "查询失败", tooFast: "太频繁", offtopic: "无关话题" };
 export const DEFAULT_RL = { userPerMin: 5, userPerHour: 40, groupPerMin: 20 };
 export const RL_NAMES = { userPerMin: "每人每分钟", userPerHour: "每人每小时", groupPerMin: "每群每分钟" };
 export const RL_MAX = { userPerMin: 60, userPerHour: 500, groupPerMin: 200 };
@@ -30,7 +31,10 @@ export function mergeSettings(raw, env) {
   const envMode = String((env && env.AI_QA) || "off").toLowerCase();
   const mode = ["all", "owner", "off"].includes(r.aiMode) ? r.aiMode : (["all", "owner", "off"].includes(envMode) ? envMode : "off");
   const texts = { ...DEFAULT_TEXTS };
-  for (const k of Object.keys(DEFAULT_TEXTS)) if (typeof (r.texts || {})[k] === "string" && r.texts[k].trim()) texts[k] = r.texts[k];
+  for (const k of Object.keys(DEFAULT_TEXTS)) {
+    const v = (r.texts || {})[k];
+    if (typeof v === "string" && (v.trim() || k === "prefix")) texts[k] = v;
+  }
   const rl = { ...DEFAULT_RL };
   for (const k of Object.keys(DEFAULT_RL)) { const v = Number((r.rl || {})[k]); if (Number.isInteger(v) && v >= 1 && v <= RL_MAX[k]) rl[k] = v; }
   return { aiMode: mode, texts, rl };
@@ -52,6 +56,7 @@ export function validateChange(c) {
     const k = byName(TEXT_NAMES, c.key);
     if (!k) return { ok: false, error: "话术名称只能是：" + Object.values(TEXT_NAMES).join(" / ") };
     if (String(c.value || "").trim() === "默认") return { ok: true, change: { kind: "text", key: k, value: DEFAULT_TEXTS[k] } };
+    if (k === "prefix" && /^(关闭|不要|去掉|无)$/.test(String(c.value || "").trim())) return { ok: true, change: { kind: "text", key: k, value: "" } };
     const v = String(c.value || "").replace(/\s+/g, " ").trim();
     if (!v) return { ok: false, error: "话术不能是空的" };
     if (v.length > 200) return { ok: false, error: "话术太长了（最多 200 字）" };
@@ -80,7 +85,7 @@ export function applyChanges(s, changes) {
 
 export function describeChange(s, c) {
   if (c.kind === "aiMode") return "AI 问答：" + MODE_NAMES[s.aiMode] + " → " + MODE_NAMES[c.value];
-  if (c.kind === "text") return "「" + TEXT_NAMES[c.key] + "」话术：\n   原：" + s.texts[c.key] + "\n   新：" + c.value;
+  if (c.kind === "text") return "「" + TEXT_NAMES[c.key] + "」话术：\n   原：" + (s.texts[c.key] || "（不加）") + "\n   新：" + (c.value || "（不加）");
   if (c.kind === "rl") return "限流 " + RL_NAMES[c.key] + "：" + s.rl[c.key] + " → " + c.value + " 次";
   return "";
 }
@@ -90,7 +95,7 @@ export function describeSettings(s) {
     "⚙️ 当前设置",
     "AI 问答：" + MODE_NAMES[s.aiMode],
     "话术：",
-    ...Object.keys(TEXT_NAMES).map((k) => "  · " + TEXT_NAMES[k] + "：" + s.texts[k]),
+    ...Object.keys(TEXT_NAMES).map((k) => "  · " + TEXT_NAMES[k] + "：" + (s.texts[k] || "（不加）")),
     "限流（查地址）：" + Object.keys(RL_NAMES).map((k) => RL_NAMES[k] + " " + s.rl[k] + " 次").join("，"),
     "",
     "改法：直接说，例如「把不在范围的回复改成……」「AI 问答对所有成员开放」「每人每分钟最多 3 次」，我列出改动后你回「确认」才生效；回「撤销」恢复上一次。",
@@ -110,7 +115,7 @@ export function settingsSystem() {
     "你是 Telegram 机器人的设置助手。机器人主人用中文描述想改的设置，你把它转成 JSON。只输出一行 JSON，不要别的文字。",
     "能改的只有：",
     "- AI 问答开关：{\"kind\":\"aiMode\",\"value\":\"all\"|\"owner\"|\"off\"}（all=所有成员，owner=只对主人，off=关闭）",
-    "- 群里的回复话术：{\"kind\":\"text\",\"key\":\"noPerm|askAddr|failed|tooFast|offtopic\",\"value\":\"新话术原文\"}（noPerm=地址不在本群范围，askAddr=问业绩没写地址，failed=查询失败，tooFast=问得太频繁，offtopic=无关话题；恢复默认时 value 写 \"默认\"）",
+    "- 群里的回复话术：{\"kind\":\"text\",\"key\":\"prefix|noPerm|askAddr|failed|tooFast|offtopic\",\"value\":\"新话术原文\"}（prefix=群里每条回复前面的开场白，不要开场白时 value 写 \"关闭\"；noPerm=地址不在本群范围，askAddr=问业绩没写地址，failed=查询失败，tooFast=问得太频繁，offtopic=无关话题；恢复默认时 value 写 \"默认\"）",
     "- 查地址限流次数：{\"kind\":\"rl\",\"key\":\"userPerMin|userPerHour|groupPerMin\",\"value\":整数}",
     "输出：{\"changes\":[...]}。不是改设置的请求，输出 {\"changes\":[]}。",
     "想改别的（数字来源、群查询范围、一级切断、谁能改设置、让 AI 自己回答数字等）一律输出 {\"changes\":[],\"refused\":\"一句话原因\"}。",
@@ -201,3 +206,12 @@ export async function localText(deps, lang, zh, translateFn, { noLlm = false } =
   return zh;
 }
 function hash(s) { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.codePointAt(0)) | 0; return (h >>> 0).toString(36); }
+
+/** 群里每条回复加开场白：正文开头的「领导，」去掉，避免叫两次。prefix 为空则原样返回。 */
+export function withPrefix(prefix, body) {
+  const p = String(prefix || "").trim();
+  const b = String(body || "");
+  if (!p) return b;
+  const rest = /领导/.test(p) ? b.replace(/^领导[，,]\s*/, "") : b;
+  return p + "\n" + rest;
+}

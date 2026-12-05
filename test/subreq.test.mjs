@@ -28,7 +28,7 @@ globalThis.fetch = async (url) => {
   return new Response("<html>", { status: 200 });
 };
 function mkDeps() {
-  const mem = new Map();
+  const mem = new Map([["tpq:x:cfg:settings", { texts: { prefix: "" } }]]); // 旧测试逐字比对回复：关掉开场白（开场白另有测试）
   const storage = { get: async (k) => mem.get(k), put: async (k, v) => { mem.set(k, JSON.parse(JSON.stringify(v))); }, delete: async (k) => mem.delete(k), list: async ({ prefix }) => new Map([...mem].filter(([k]) => k.startsWith(prefix))) };
   const sent = []; let doCalls = 0;
   return { sent, calls: () => doCalls, store: (p, b) => { doCalls++; return grantStore(storage, p, b); }, tg: async (method, payload) => { sent.push({ method, ...payload }); return { ok: true }; } };
