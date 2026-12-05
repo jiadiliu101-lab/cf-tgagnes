@@ -14,7 +14,7 @@
 
 import {
   STR_ZH, detectLocal, resolveLang, getStrings, stripBlockedUrls, classifyTokenAddr, replyTokenContract, relayGroupMessage, handleOwnerReply, handleRCommand, pendingList, ensureOwnerMenu, handleKbCommand, faqReport,
-  translate, isZh,
+  translate, isZh, getBotIdentity, isBotMentioned,
 } from "./csrelay.js";
 import { remoteQuery, remotePeriod } from "./tpq-remote.js";
 import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
@@ -1048,7 +1048,8 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
   const lg = await resolveLang(deps, chatId, qtext);
   const S = await getStrings(deps, lg.lang);
   // AI 业绩问答：地址 + 时间（如「昨天新增多少」）→ 按时间段回答；不在本群范围的地址一律不回复。
-  if (aiEnabledFor(env, isOwner(msg, env))) {
+  // 必须 @TT996_bot 才走 AI；没 @ 的照旧（只发地址回卡片）。
+  if (aiEnabledFor(env, isOwner(msg, env)) && isBotMentioned(msg, await getBotIdentity(env, deps))) {
     const pr = await periodForAddrMsg(deps, qtext).catch(() => null);
     if (pr) {
       const res = await remotePeriod(env, { addr: q.addr, from: pr.from, to: pr.to, roots: grantRoots(g) });

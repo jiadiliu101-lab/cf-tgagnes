@@ -147,7 +147,7 @@ const zh = (s, u) => (/Identify the language/.test(s) ? "Chinese" : null);
 
 test("群：地址 + 昨天 → 按时间段回答（带本群根地址给服务器）", async () => {
   const d = mk({ llm: zh }); await grant(d);
-  const r = await handleAgnesQueryUpdate(gm(Number(OWNER), ROOT + " 昨天新增多少"), env("owner"), d);
+  const r = await handleAgnesQueryUpdate(at(Number(OWNER), ROOT + " 昨天新增多少"), env("owner"), d);
   assert.equal(r, "group:ai-period");
   assert.equal(d.periodCalls[0].mode, "period");
   assert.deepEqual(d.periodCalls[0].roots, [ROOT]);
@@ -156,14 +156,14 @@ test("群：地址 + 昨天 → 按时间段回答（带本群根地址给服务
 
 test("群：不在本群范围的地址 → 完全不回复", async () => {
   const d = mk({ llm: zh, period: () => ({ text: "", scope: false }) }); await grant(d);
-  const r = await handleAgnesQueryUpdate(gm(Number(OWNER), OUT + " 昨天新增多少"), env("owner"), d);
+  const r = await handleAgnesQueryUpdate(at(Number(OWNER), OUT + " 昨天新增多少"), env("owner"), d);
   assert.equal(r, "group:ai-period-out-of-scope");
   assert.equal(d.sent.filter((m) => m.method === "sendMessage" && String(m.chat_id) === GID).length, 0, "群里一条都不发");
 });
 
 test("群：AI_QA=owner 时普通成员的「地址 + 昨天」照旧回卡片，不走 AI", async () => {
   const d = mk({ llm: zh }); await grant(d);
-  const r = await handleAgnesQueryUpdate(gm(555, ROOT + " 昨天新增多少"), env("owner"), d);
+  const r = await handleAgnesQueryUpdate(at(555, ROOT + " 昨天新增多少"), env("owner"), d);
   assert.notEqual(r, "group:ai-period");
   assert.equal(d.periodCalls.filter((b) => b.mode === "period").length, 0);
 });
@@ -191,4 +191,29 @@ test("群：未授权群仍然完全沉默（AI 也不调用）", async () => {
   assert.equal(r, "group:unauthorized");
   assert.equal(called, 0);
   assert.equal(d.sent.filter((m) => String(m.chat_id) === GID).length, 0, "群里不回复（只有原有的新群通知发给主人）");
+});
+
+test("群：没 @TT996_bot 的「地址 + 昨天」不走 AI，照旧回卡片", async () => {
+  let called = 0;
+  const d = mk({ llm: (s, u) => { if (/问题分类器/.test(s)) called++; return zh(s, u); } }); await grant(d);
+  const r = await handleAgnesQueryUpdate(gm(Number(OWNER), ROOT + " 昨天新增多少"), env("all"), d);
+  assert.equal(r, "group:answered");
+  assert.equal(d.periodCalls.filter((b) => b.mode === "period").length, 0);
+  assert.equal(called, 0);
+});
+
+test("群：只回复机器人、没 @ 的无关话题不走 AI 分类（照旧知识库 /「反馈中」）", async () => {
+  let called = 0;
+  const d = mk({ llm: (s, u) => { if (/问题分类器/.test(s)) called++; return zh(s, u); } }); await grant(d);
+  const msg = gm(555, "今天天气怎么样", { reply_to_message: { message_id: 1, from: { id: 111222333, is_bot: true, username: "TT996_bot" }, text: "prev" } });
+  const r = await handleAgnesQueryUpdate(msg, env("all"), d);
+  assert.equal(called, 0);
+  assert.ok(!String(r).startsWith("group:ai-"), r);
+  assert.ok(!d.sent.some((m) => m.text === OFFTOPIC_REPLY));
+});
+
+test("群：@机器人 的地址 + 时间里的 @ 不影响日期解析", async () => {
+  const d = mk({ llm: zh }); await grant(d);
+  await handleAgnesQueryUpdate(at(Number(OWNER), ROOT + " 12月3日"), env("owner"), d);
+  assert.deepEqual([d.periodCalls[0].from, d.periodCalls[0].to], ["2026-12-03", "2026-12-03"]);
 });
