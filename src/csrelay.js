@@ -1,4 +1,5 @@
-import { aiEnabledFor, classify, bjDate, ASK_ADDR_REPLY, OFFTOPIC_REPLY } from "./ai-qa.js";
+import { aiEnabledFor, classify, bjDate } from "./ai-qa.js";
+import { loadSettings, localText, DEFAULT_TEXTS } from "./bot-settings.js";
 /**
  * Agnes 客服转接 + 多语言（2026-12-02）。
  *  - 群里（已授权群）只有 @本机器人（mention / text_mention）或回复机器人自己的消息时，才做 FAQ /「反馈中」转接。
@@ -11,13 +12,13 @@ import { aiEnabledFor, classify, bjDate, ASK_ADDR_REPLY, OFFTOPIC_REPLY } from "
  */
 
 export const ACK_ZH = "此问题我只能反馈中，抱歉请稍等！";
-export const NO_PERM_ZH = "该地址不在本群可查询范围内";
+export const NO_PERM_ZH = DEFAULT_TEXTS.noPerm; // 私聊 /设置 可改（群里用设置里的话术）
 
 export const STR_ZH = {
   addr: "地址", date: "日期", personalIn: "个人入金", total: "合计", node: "1000U股东", sub: "认购",
   personalClaimed: "个人已领取", personalPending: "个人待领取", teamIn: "伞下入金",
   daqu: "大区业绩", xiaoqu: "小区业绩", teamClaimed: "伞下已领取", teamPending: "伞下待领取",
-  noPerm: NO_PERM_ZH, ack: ACK_ZH, failed: "查询失败，请稍后再试。", tooFast: "查询太频繁，请稍后再试。",
+  noPerm: NO_PERM_ZH, ack: ACK_ZH, failed: DEFAULT_TEXTS.failed, tooFast: DEFAULT_TEXTS.tooFast,
   officialTp: "这是当前官方的 TP 代币合约（BSC）：",
   deprecatedToken: "这不是当前官方代币合约。当前官方 TP 代币合约（BSC）是：",
   todayIn: "今日新增入金", todayReg: "今日新增注册", people: "人",
@@ -397,15 +398,16 @@ export async function relayGroupMessage(env, deps, msg, grant, isOwnerMsg) {
   // AI 分类（env.AI_QA 打开时）：业绩问题没写地址 → 请对方补地址；无关话题 → 回「这个问题我需要思考一下！」并转给主人；
   // 项目问题或分类失败 → 照旧走下面的知识库 / 「反馈中」。
   // 能走到这里的消息都已经是 @TT996_bot 或回复机器人（上面 isAddressedToBot）。
-  if (aiEnabledFor(env, isOwnerMsg)) {
+  const cfg = await loadSettings(deps, env);
+  if (aiEnabledFor(env, isOwnerMsg, cfg.aiMode)) {
     const it = await classify(deps, text, bjDate());
     if (it && (it.type === "perf" || it.type === "other")) {
-      let reply = it.type === "perf" ? ASK_ADDR_REPLY : OFFTOPIC_REPLY;
-      if (!isZh(lang)) reply = (await translate(deps, reply, lang, "Chinese").catch(() => null)) || reply;
+      const zh = it.type === "perf" ? cfg.texts.askAddr : cfg.texts.offtopic;
+      const reply = await localText(deps, lang, zh, translate).catch(() => zh);
       await deps.tg("sendMessage", { chat_id: chatId, text: reply, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
       if (it.type === "perf") return "group:ai-ask-addr";
       if (isOwnerMsg) return "group:ai-offtopic";
-      const fr = await forwardWithAck(env, deps, qmsg, { skipAck: true, tag: "group:ai-offtopic-forward", note: "无关话题，群里已回复「" + OFFTOPIC_REPLY + "」" });
+      const fr = await forwardWithAck(env, deps, qmsg, { skipAck: true, tag: "group:ai-offtopic-forward", note: "无关话题，群里已回复「" + cfg.texts.offtopic + "」" });
       return fr === "group:relay-forward-failed" ? "group:ai-offtopic-forward-failed" : "group:ai-offtopic-forward";
     }
   }
