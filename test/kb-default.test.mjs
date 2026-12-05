@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RECOMMENDED_KB } from "../src/kb-default.js";
-import { handleKbCommand, answerOk, KB_MAX, TP_TOKEN, TPES_TOKEN } from "../src/csrelay.js";
+import { handleKbCommand, answerOk, KB_MAX, TP_TOKEN, TPES_TOKEN, OLD_CONTRACT_RE } from "../src/csrelay.js";
 import { grantStore } from "../src/tpquery.js";
 
 function deps() {
@@ -46,4 +46,12 @@ test("按推荐知识库写的典型回答能通过安全检查（数字都出�
   for (const [q, a] of ok) assert.ok(answerOk(a, RECOMMENDED_KB, q), q);
   assert.ok(!answerOk("领导，股东每天收益 17%。", RECOMMENDED_KB, "股东收益"), "知识库里没有的数字");
   assert.ok(!answerOk("领导，去 https://tokenplus-pro.com 操作。", RECOMMENDED_KB, "官网"), "山寨网址");
+});
+
+test("旧合约的事一律不提：知识库里没有；提到旧合约 / 升级 / 迁移的回答被拦下", () => {
+  assert.ok(!OLD_CONTRACT_RE.test(RECOMMENDED_KB));
+  assert.ok(!/11\s*月\s*30|升级|迁移/.test(RECOMMENDED_KB));
+  for (const a of ["领导，项目已从旧合约升级到新合约。", "领导，数据迁移到新合约了。", "Hi, we did a contract migration to the new contract.", "领导，合约升级后不用重复操作。"])
+    assert.ok(!answerOk(a, RECOMMENDED_KB, "合约"), a);
+  assert.ok(answerOk("领导，当前官方 TP 合约（BSC）是 " + TP_TOKEN + " 。", RECOMMENDED_KB, "合约"));
 });
