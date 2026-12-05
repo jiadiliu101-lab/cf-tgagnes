@@ -193,7 +193,7 @@ test("群：未授权群仍然完全沉默（AI 也不调用）", async () => {
   assert.equal(d.sent.filter((m) => String(m.chat_id) === GID).length, 0, "群里不回复（只有原有的新群通知发给主人）");
 });
 
-test("群：没 @TT996_bot 的「地址 + 昨天」不走 AI，照旧回卡片", async () => {
+test("群：没 @ 也没回复机器人的「地址 + 昨天」不走 AI，照旧回卡片", async () => {
   let called = 0;
   const d = mk({ llm: (s, u) => { if (/问题分类器/.test(s)) called++; return zh(s, u); } }); await grant(d);
   const r = await handleAgnesQueryUpdate(gm(Number(OWNER), ROOT + " 昨天新增多少"), env("all"), d);
@@ -202,14 +202,26 @@ test("群：没 @TT996_bot 的「地址 + 昨天」不走 AI，照旧回卡片",
   assert.equal(called, 0);
 });
 
-test("群：只回复机器人、没 @ 的无关话题不走 AI 分类（照旧知识库 /「反馈中」）", async () => {
-  let called = 0;
-  const d = mk({ llm: (s, u) => { if (/问题分类器/.test(s)) called++; return zh(s, u); } }); await grant(d);
+test("群：回复机器人的消息（没 @）也走 AI：无关话题 → 思考一下 + 转主人", async () => {
+  const d = mk({ llm: (s, u) => (/问题分类器/.test(s) ? '{"type":"other","from":null,"to":null}' : zh(s, u)) }); await grant(d);
   const msg = gm(555, "今天天气怎么样", { reply_to_message: { message_id: 1, from: { id: 111222333, is_bot: true, username: "TT996_bot" }, text: "prev" } });
   const r = await handleAgnesQueryUpdate(msg, env("all"), d);
+  assert.equal(r, "group:ai-offtopic-forward");
+  assert.ok(d.sent.some((m) => String(m.chat_id) === GID && m.text === OFFTOPIC_REPLY));
+});
+
+test("群：回复机器人的「地址 + 昨天」也按时间段回答", async () => {
+  const d = mk({ llm: zh }); await grant(d);
+  const msg = gm(Number(OWNER), ROOT + " 昨天新增多少", { reply_to_message: { message_id: 1, from: { id: 111222333, is_bot: true, username: "TT996_bot" }, text: "prev" } });
+  assert.equal(await handleAgnesQueryUpdate(msg, env("owner"), d), "group:ai-period");
+});
+
+test("群：既没 @ 也没回复机器人的无关话题 → 沉默，不调 AI", async () => {
+  let called = 0;
+  const d = mk({ llm: (s, u) => { if (/问题分类器/.test(s)) called++; return zh(s, u); } }); await grant(d);
+  await handleAgnesQueryUpdate(gm(555, "今天天气怎么样"), env("all"), d);
   assert.equal(called, 0);
-  assert.ok(!String(r).startsWith("group:ai-"), r);
-  assert.ok(!d.sent.some((m) => m.text === OFFTOPIC_REPLY));
+  assert.equal(d.sent.filter((m) => String(m.chat_id) === GID).length, 0);
 });
 
 test("群：@机器人 的地址 + 时间里的 @ 不影响日期解析", async () => {

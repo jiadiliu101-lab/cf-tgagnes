@@ -396,8 +396,8 @@ export async function relayGroupMessage(env, deps, msg, grant, isOwnerMsg) {
 
   // AI 分类（env.AI_QA 打开时）：业绩问题没写地址 → 请对方补地址；无关话题 → 回「这个问题我需要思考一下！」并转给主人；
   // 项目问题或分类失败 → 照旧走下面的知识库 / 「反馈中」。
-  // 必须 @TT996_bot 才走 AI 分类（只是回复机器人、没 @ 的，照旧走知识库 /「反馈中」）。
-  if (aiEnabledFor(env, isOwnerMsg) && isBotMentioned(msg, bot)) {
+  // 能走到这里的消息都已经是 @TT996_bot 或回复机器人（上面 isAddressedToBot）。
+  if (aiEnabledFor(env, isOwnerMsg)) {
     const it = await classify(deps, text, bjDate());
     if (it && (it.type === "perf" || it.type === "other")) {
       let reply = it.type === "perf" ? ASK_ADDR_REPLY : OFFTOPIC_REPLY;
