@@ -7,15 +7,17 @@
 
 import { shiftDate, bjDate } from "./tpq-period.js";
 
-export const OFFTOPIC_REPLY = "这个问题我需要思考一下！";
-export const ASK_ADDR_REPLY = "请把要查询的 0x 地址一起发出来，例如：0x… 昨天新增多少";
+import { DEFAULT_TEXTS } from "./bot-settings.js";
+export const OFFTOPIC_REPLY = DEFAULT_TEXTS.offtopic;
+export const ASK_ADDR_REPLY = DEFAULT_TEXTS.askAddr;
 
-export function aiMode(env) {
-  const m = String((env && env.AI_QA) || "off").trim().toLowerCase();
+export function aiMode(env, override) {
+  const m = String(override || (env && env.AI_QA) || "off").trim().toLowerCase();
   return m === "all" || m === "owner" ? m : "off";
 }
-export function aiEnabledFor(env, owner) {
-  const m = aiMode(env);
+/** override：私聊设置里的开关（cfg.aiMode），没有时用 env.AI_QA。 */
+export function aiEnabledFor(env, owner, override) {
+  const m = aiMode(env, override);
   return m === "all" || (m === "owner" && !!owner);
 }
 

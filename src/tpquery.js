@@ -18,6 +18,7 @@ import {
 } from "./csrelay.js";
 import { remoteQuery, remotePeriod } from "./tpq-remote.js";
 import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
+import { loadSettings, handleSettingsDm, localText } from "./bot-settings.js";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
@@ -70,7 +71,7 @@ function formatRootsList(roots) {
   return "根地址 " + rs.length + " 个\n   " + rs.join("\n   ");
 }
 const DEFAULT_BASE = "https://tp-dashboard-aeg.pages.dev";
-export const NO_PERM = "该地址不在本群可查询范围内";
+export const NO_PERM = STR_ZH.noPerm; // 默认话术，私聊 /设置 可改
 const MAX_HOPS = 40; // uplines 每个文件最多 10 层，最多再追 40 个文件
 export const RL_USER_PER_MIN = 5;
 export const RL_GROUP_PER_MIN = 20;
@@ -140,6 +141,7 @@ export const AGNES_DM_HELP =
   "/unbind  解绑一个根地址\n" +
   "/groups  已绑定的群\n" +
   "/find  查地址（直接发 0x 地址也行）\n" +
+  "/设置  查看 / 修改 AI 问答开关、群里回复话术、限流（也可以直接说，例如「把不在范围的回复改成……」，回「确认」生效、「撤销」恢复）\n" +
   "/kb  知识库（AI 只按你提供的资料自动答疑，没把握就走「反馈中」转给你）；/faq 看 AI 已答记录\n" +
   "群里成员 @本机器人 或回复机器人消息提出的非地址问题，我会先按知识库回答；答不上再回复「此问题我只能反馈中，抱歉请稍等！」（按对方语言）并转到这里。对转发的那条消息点「回复」写答案，我会发回群里（自动翻译成对方语言）。也可用 /r 编号 内容。\n" +
   "开发、服务器、实盘相关命令已从 Agnes 移除，请用 @Nvidia_0bot。";
@@ -951,8 +953,10 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
       store: deps.store,
       agnesTg: rawDeps.agnesTg || rawDeps.tg,
     })) return "dm:grant-admin";
+    const st = await handleSettingsDm(env, deps, text).catch(() => null);
+    if (st) { await say(st); return "dm:settings"; }
     const addrs = [...new Set((text.match(ADDR_G) || []).map((a) => a.toLowerCase()))].slice(0, 5);
-    if (addrs.length === 1 && aiEnabledFor(env, true)) {
+    if (addrs.length === 1 && aiEnabledFor(env, true, (await loadSettings(deps, env)).aiMode)) {
       const pr = await periodForAddrMsg(deps, text).catch(() => null);
       if (pr) {
         const res = await remotePeriod(env, { addr: addrs[0], from: pr.from, to: pr.to });
@@ -1027,12 +1031,13 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
 
   const uid = String(msg.from.id);
   const qtext = msg.text || msg.caption || "";
+  const cfg = await loadSettings(deps, env);
   if (!isOwner(msg, env)) {
     const rl = await deps.store("/tpq/rl", {
       keys: [
-        { k: "u:" + uid, limit: RL_USER_PER_MIN, win: 60000 },
-        { k: "uh:" + uid, limit: RL_USER_PER_HOUR, win: 3600000 },
-        { k: "g:" + chatId, limit: RL_GROUP_PER_MIN, win: 60000 },
+        { k: "u:" + uid, limit: cfg.rl.userPerMin, win: 60000 },
+        { k: "uh:" + uid, limit: cfg.rl.userPerHour, win: 3600000 },
+        { k: "g:" + chatId, limit: cfg.rl.groupPerMin, win: 60000 },
       ],
     }).catch(() => ({ ok: false }));
     if (!rl.ok) {
@@ -1040,22 +1045,32 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
       // 限流提示不调用 LLM：只用本地语言判断 + 已缓存的译文
       const ll = detectLocal(qtext);
       const SL = await getStrings({ ...deps, llm: null }, ll && ll !== "Latin" ? ll : "Chinese");
-      if (once.ok) await deps.tg("sendMessage", { chat_id: chatId, text: SL.tooFast, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
+      // 限流提示不调用 LLM：中文直接用设置里的话术，其他语言只用已缓存的译文
+      const tooFast = (await localText(deps, ll && ll !== "Latin" ? ll : "Chinese", cfg.texts.tooFast, null, { noLlm: true }).catch(() => null)) || SL.tooFast;
+      if (once.ok) await deps.tg("sendMessage", { chat_id: chatId, text: tooFast, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
       return "group:rate-limited";
     }
   }
 
   const lg = await resolveLang(deps, chatId, qtext);
-  const S = await getStrings(deps, lg.lang);
+  const S0 = await getStrings(deps, lg.lang);
+  // 群里的「不在范围 / 查询失败 / 太频繁」用私聊设置里的话术（默认「领导，……」），外语自动翻译并缓存
+  const loc = (zh) => localText(deps, lg.lang, zh, translate).catch(() => zh);
+  const S = { ...S0, noPerm: await loc(cfg.texts.noPerm), failed: await loc(cfg.texts.failed), tooFast: await loc(cfg.texts.tooFast) };
   // AI 业绩问答：地址 + 时间（如「昨天新增多少」）→ 按时间段回答；不在本群范围的地址一律不回复。
   // @TT996_bot 或回复机器人的消息才走 AI；其余照旧（只发地址回卡片）。
-  if (aiEnabledFor(env, isOwner(msg, env)) && isAddressedToBot(msg, await getBotIdentity(env, deps))) {
+  if (aiEnabledFor(env, isOwner(msg, env), cfg.aiMode) && isAddressedToBot(msg, await getBotIdentity(env, deps))) {
     const pr = await periodForAddrMsg(deps, qtext).catch(() => null);
     if (pr) {
       const res = await remotePeriod(env, { addr: q.addr, from: pr.from, to: pr.to, roots: grantRoots(g) });
-      if (res && res.scope === false) return "group:ai-period-out-of-scope";
-      let text = res && res.text ? res.text : S.failed;
-      if (!isZh(lg.lang)) text = (await translate(deps, text, lg.lang, "Chinese").catch(() => null)) || text;
+      if (res && res.scope === false) {
+        // 不在本群范围：只回一句「不在范围」，不给任何数字
+        await deps.tg("sendMessage", { chat_id: chatId, text: S.noPerm, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
+        return "group:ai-period-out-of-scope";
+      }
+      let text = res && res.text ? res.text : null;
+      if (text && !isZh(lg.lang)) text = (await translate(deps, text, lg.lang, "Chinese").catch(() => null)) || text;
+      if (!text) text = S.failed;
       await deps.tg("sendMessage", { chat_id: chatId, text, reply_to_message_id: msg.message_id, allow_sending_without_reply: true, disable_web_page_preview: true });
       return res ? "group:ai-period" : "group:ai-period-failed";
     }

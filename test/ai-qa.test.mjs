@@ -154,11 +154,13 @@ test("群：地址 + 昨天 → 按时间段回答（带本群根地址给服务
   assert.equal(d.sent.at(-1).text, "📅 结果");
 });
 
-test("群：不在本群范围的地址 → 完全不回复", async () => {
+test("群：不在本群范围的地址 → 只回「领导，这个地址不在本群的查询范围内哦。」，不给数字", async () => {
   const d = mk({ llm: zh, period: () => ({ text: "", scope: false }) }); await grant(d);
   const r = await handleAgnesQueryUpdate(at(Number(OWNER), OUT + " 昨天新增多少"), env("owner"), d);
   assert.equal(r, "group:ai-period-out-of-scope");
-  assert.equal(d.sent.filter((m) => m.method === "sendMessage" && String(m.chat_id) === GID).length, 0, "群里一条都不发");
+  const inGroup = d.sent.filter((m) => m.method === "sendMessage" && String(m.chat_id) === GID);
+  assert.equal(inGroup.length, 1);
+  assert.equal(inGroup[0].text, "领导，这个地址不在本群的查询范围内哦。");
 });
 
 test("群：AI_QA=owner 时普通成员的「地址 + 昨天」照旧回卡片，不走 AI", async () => {
