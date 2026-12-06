@@ -647,7 +647,7 @@ export async function scopedQuery(env, addr, root, S = STR_ZH) {
   addr = addr.toLowerCase();
   root = root.toLowerCase();
   const rec = await getAddr(env, addr);
-  if (!rec) return S.noPerm; // 不区分「不存在」和「范围外」，避免泄露信息
+  if (!rec) return S.noPerm; // 群里查无此地址在 handleGroup 里先回了「查无此地址」；这里只兜底
   let chain = [];
   if (addr !== root) {
     const r = await upChain(env, rec, root);
@@ -1070,6 +1070,13 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
   // 群里的「不在范围 / 查询失败 / 太频繁」用私聊设置里的话术（默认「领导，……」），外语自动翻译并缓存
   const loc = (zh) => localText(deps, lg.lang, zh, translate).catch(() => zh);
   const S = { ...S0, noPerm: await loc(cfg.texts.noPerm), failed: await loc(cfg.texts.failed), tooFast: await loc(cfg.texts.tooFast) };
+  // 看板里没有这个地址（没注册 / 没绑定）：回「查无此地址」，不说「不在范围」，免得客户误解。
+  // 只在确定 404 时才这样回；读取出错照常往下走（服务器 / 本地会回「查询失败」）。
+  const rec0 = await getAddr(env, q.addr).catch(() => undefined);
+  if (rec0 === null) {
+    await deps.tg("sendMessage", { chat_id: chatId, text: await loc(cfg.texts.notFound), reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
+    return "group:not-found";
+  }
   // AI 业绩问答：地址 + 时间（如「昨天新增多少」）→ 按时间段回答；不在本群范围的地址一律不回复。
   // @TT996_bot 或回复机器人的消息才走 AI；其余照旧（只发地址回卡片）。
   if (aiEnabledFor(env, isOwner(msg, env), cfg.aiMode) && isAddressedToBot(msg, await getBotIdentity(env, deps))) {

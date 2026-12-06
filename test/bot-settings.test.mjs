@@ -81,7 +81,7 @@ function mkGroup(period) {
     const u = new URL(url);
     if (u.pathname === "/tpq/query") { const b = JSON.parse(init.body); return new Response(JSON.stringify(b.mode === "period" ? period(b) : { text: "卡片" })); }
     if (u.pathname === "/api/notes") return new Response(JSON.stringify({ notes: {} }));
-    if (u.pathname === "/bot/a/" + ROOT + ".json") return new Response(JSON.stringify(REC));
+    if (u.pathname === "/bot/a/" + ROOT + ".json" || u.pathname === "/bot/a/" + OUT + ".json") return new Response(JSON.stringify(REC));
     return new Response("<html>");
   };
   const sent = []; let mid = 1;

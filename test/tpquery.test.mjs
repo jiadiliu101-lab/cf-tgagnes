@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { handleAgnesQueryUpdate, handleGrantAdmin, grantStore, parseGroupQuery, NO_PERM, subtractCuts, maximalCuts, blockedByCuts, cutsUnder, formatCutsSummary, clearCutsCache, isFirstLevelLabel, isLowerLevelLabel, parseNoteLabel, xiaoquUsdt, daquUsdt, nearestLabelledDescendants, attachXiaoqu, formatQuery, ownerQuery, grantRoots, normalizeGrant, MAX_ROOTS, pickQueryRoot, parseRootArgs, parseGrantCmd } from "../src/tpquery.js";
 import { handleDevCommand } from "../src/dev.js";
+import { DEFAULT_TEXTS } from "../src/bot-settings.js";
 
 const OWNER = "6911005579";
 const env = { ALLOWED_CHAT_ID: OWNER, TELEGRAM_BOT_TOKEN: "111222333:FAKE", TP_DASHBOARD_URL: "https://dash.test", TP_LINE_ROOT: null };
@@ -97,10 +98,12 @@ test("grant admin + scoped queries", async () => {
   await handleAgnesQueryUpdate(gmsg(44, A[5]), env, d);
   out = d.sent.at(-1).text; assert.match(out, /地址：/); assert.doesNotMatch(out, /标签|公司/);
   // outside subtree: upline, side branch, unknown
-  for (const x of [A[1], B, h(0xdead)]) {
+  for (const x of [A[1], B]) {
     await handleAgnesQueryUpdate(gmsg(45, x), env, d);
     assert.equal(d.sent.at(-1).text, NO_PERM);
   }
+  await handleAgnesQueryUpdate(gmsg(45, h(0xdead)), env, d);
+  assert.equal(d.sent.at(-1).text, DEFAULT_TEXTS.notFound, "没注册的地址回「查无此地址」");
   // forwarded / bot / chatter ignored
   const n = d.sent.length;
   assert.equal(await handleAgnesQueryUpdate(gmsg(46, A[5], { forward_origin: { type: "user" } }), env, d), "group:ignored-forward");
@@ -617,10 +620,12 @@ test("bind adds roots, unbind removes, cap 20, lookup uses nearest, outside all 
   assert.match(d.sent.at(-1).text, /地址：/);
   await handleAgnesQueryUpdate(gmsg(42, A[10]), env, d);
   assert.match(d.sent.at(-1).text, /个人入金/);
-  for (const x of [A[0], A[1], h(0xdead)]) {
+  for (const x of [A[0], A[1]]) {
     await handleAgnesQueryUpdate(gmsg(43, x), env, d);
     assert.equal(d.sent.at(-1).text, NO_PERM, x);
   }
+  await handleAgnesQueryUpdate(gmsg(43, h(0xdead)), env, d);
+  assert.equal(d.sent.at(-1).text, DEFAULT_TEXTS.notFound);
 
   // nearest root: A[0] and A[5] both bound; first-level label at A[3] would block A[8] if A[0] were used
   clearCutsCache();

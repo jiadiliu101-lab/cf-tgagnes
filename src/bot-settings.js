@@ -6,12 +6,13 @@
 export const DEFAULT_TEXTS = {
   prefix: "领导，我是Tokenplus AI官方客服小狸，很高兴为您服务！", // 群里每条回复的开场白；设成「关闭」就不加
   noPerm: "领导，这个地址不在本群的查询范围内哦。",
+  notFound: "领导，查无此地址，请核对地址是否正确哦。",
   askAddr: "领导，麻烦把要查询的 0x 地址一起发给我哦，例如：0x… 昨天新增多少",
   failed: "领导，数据正在更新，请稍后再试哦～",
   tooFast: "领导，您问得有点快啦，稍等一会儿再试哦～",
   offtopic: "这个问题我需要思考一下！",
 };
-export const TEXT_NAMES = { prefix: "开场白", noPerm: "不在范围", askAddr: "补地址", failed: "查询失败", tooFast: "太频繁", offtopic: "无关话题" };
+export const TEXT_NAMES = { prefix: "开场白", noPerm: "不在范围", notFound: "查无此地址", askAddr: "补地址", failed: "查询失败", tooFast: "太频繁", offtopic: "无关话题" };
 export const DEFAULT_RL = { userPerMin: 5, userPerHour: 40, groupPerMin: 20 };
 export const RL_NAMES = { userPerMin: "每人每分钟", userPerHour: "每人每小时", groupPerMin: "每群每分钟" };
 export const RL_MAX = { userPerMin: 60, userPerHour: 500, groupPerMin: 200 };
@@ -115,7 +116,7 @@ export function settingsSystem() {
     "你是 Telegram 机器人的设置助手。机器人主人用中文描述想改的设置，你把它转成 JSON。只输出一行 JSON，不要别的文字。",
     "能改的只有：",
     "- AI 问答开关：{\"kind\":\"aiMode\",\"value\":\"all\"|\"owner\"|\"off\"}（all=所有成员，owner=只对主人，off=关闭）",
-    "- 群里的回复话术：{\"kind\":\"text\",\"key\":\"prefix|noPerm|askAddr|failed|tooFast|offtopic\",\"value\":\"新话术原文\"}（prefix=群里每条回复前面的开场白，不要开场白时 value 写 \"关闭\"；noPerm=地址不在本群范围，askAddr=问业绩没写地址，failed=查询失败，tooFast=问得太频繁，offtopic=无关话题；恢复默认时 value 写 \"默认\"）",
+    "- 群里的回复话术：{\"kind\":\"text\",\"key\":\"prefix|noPerm|notFound|askAddr|failed|tooFast|offtopic\",\"value\":\"新话术原文\"}（prefix=群里每条回复前面的开场白，不要开场白时 value 写 \"关闭\"；noPerm=地址不在本群范围，notFound=地址没注册 / 查无此地址，askAddr=问业绩没写地址，failed=查询失败，tooFast=问得太频繁，offtopic=无关话题；恢复默认时 value 写 \"默认\"）",
     "- 查地址限流次数：{\"kind\":\"rl\",\"key\":\"userPerMin|userPerHour|groupPerMin\",\"value\":整数}",
     "输出：{\"changes\":[...]}。不是改设置的请求，输出 {\"changes\":[]}。",
     "想改别的（数字来源、群查询范围、一级切断、谁能改设置、让 AI 自己回答数字等）一律输出 {\"changes\":[],\"refused\":\"一句话原因\"}。",

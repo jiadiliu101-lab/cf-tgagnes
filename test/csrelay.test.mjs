@@ -345,7 +345,7 @@ test("classifyTokenAddr and contract replies are not performance queries", async
   assert.ok(d2.sent.find((x) => x.chat_id === OWNER && /客户问题/.test(x.text)));
   // subscription contract is not identified as a token and must not be announced
   const r = await handleAgnesQueryUpdate(gm(42, SUB), env, d);
-  assert.ok(r === "group:answered" || r === "group:no-perm");
+  assert.ok(r === "group:answered" || r === "group:no-perm" || r === "group:not-found");
   assert.doesNotMatch(d.sent.filter((x) => x.chat_id === GID).at(-1).text, /认购合约|官方.*0x287B/i);
 });
 

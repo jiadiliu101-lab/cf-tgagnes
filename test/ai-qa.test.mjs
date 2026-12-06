@@ -126,7 +126,7 @@ function mk({ llm, period } = {}) {
       return new Response(JSON.stringify(period ? period(b) : { text: "📅 结果", ok: true }));
     }
     if (u.pathname === "/api/notes") return new Response(JSON.stringify({ notes: {} }));
-    if (u.pathname === "/bot/a/" + ROOT + ".json") return new Response(JSON.stringify(REC));
+    if (u.pathname === "/bot/a/" + ROOT + ".json" || u.pathname === "/bot/a/" + OUT + ".json") return new Response(JSON.stringify(REC));
     return new Response("<html>");
   };
   return {
@@ -161,6 +161,19 @@ test("群：不在本群范围的地址 → 只回「领导，这个地址不在
   const inGroup = d.sent.filter((m) => m.method === "sendMessage" && String(m.chat_id) === GID);
   assert.equal(inGroup.length, 1);
   assert.equal(inGroup[0].text, "领导，这个地址不在本群的查询范围内哦。");
+});
+
+test("群：没注册的地址 → 回「查无此地址」，不说「不在范围」，也不调用服务器", async () => {
+  const NOPE = "0x" + "c".repeat(40);
+  for (const text of [NOPE + " 昨天新增多少", NOPE]) {
+    const d = mk({ llm: zh }); await grant(d);
+    const r = await handleAgnesQueryUpdate(at(Number(OWNER), text), env("owner"), d);
+    assert.equal(r, "group:not-found");
+    const inGroup = d.sent.filter((m) => m.method === "sendMessage" && String(m.chat_id) === GID);
+    assert.equal(inGroup.length, 1);
+    assert.equal(inGroup[0].text, "领导，查无此地址，请核对地址是否正确哦。");
+    assert.equal(d.periodCalls.length, 0);
+  }
 });
 
 test("群：AI_QA=owner 时普通成员的「地址 + 昨天」照旧回卡片，不走 AI", async () => {
