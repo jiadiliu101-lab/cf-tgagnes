@@ -21,3 +21,5 @@ jobs:
         run: node scripts/check-period-live.mjs
       - name: 真实数据核对（余额监控地址的 USDT / BNB）
         run: node scripts/check-bal-live.mjs
+      - name: 真实数据核对（未注册地址回「查无此地址」）
+        run: node scripts/check-notfound-live.mjs

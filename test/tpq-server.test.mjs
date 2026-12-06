@@ -98,7 +98,7 @@ test("remote config: https url + key required; AGPROXY_KEY works as the key", ()
   assert.deepEqual(tpqRemoteConfig({ TPQ_SERVER_URL: "https://x.test/", AGPROXY_KEY: "k" }), { url: "https://x.test", key: "k" });
 });
 
-test("worker: group query uses the server's answer (1 subrequest, no dashboard fetches)", async () => {
+test("worker: group query uses the server's answer (server + 1 address-file check)", async () => {
   clearCutsCache(); clearJsonCache();
   const d = mkDeps();
   await d.store("/tpq/grant/put", { grant: { chatId: GID, title: "Test01", roots: [ROOT], root: ROOT, at: 1 } });
@@ -108,7 +108,7 @@ test("worker: group query uses the server's answer (1 subrequest, no dashboard f
   const r = await handleAgnesQueryUpdate(gmsg(MID), wenv({ TPQ_SERVER_URL: "https://tpq.test", TPQ_SERVER_KEY: KEY }), d);
   assert.equal(r, "group:answered");
   assert.equal(d.sent.at(-1).text, "REMOTE-CARD");
-  assert.equal(dashFetches, 0);
+  assert.equal(dashFetches, 1, "只多取一次地址文件，确认地址存在");
   assert.equal(seen.path, "/tpq/query");
   assert.equal(seen.key, KEY);
   assert.deepEqual(seen.body.roots, [ROOT]);
