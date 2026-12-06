@@ -12,6 +12,7 @@ import { nvidiaGenerate, NVIDIA_SYSTEM, friendlyNvidiaError } from "./nvidia.js"
 import { tpRoute, handleTp } from "./tp.js";
 import { runDailyReportCron, storeLock, kvLock, sendMessageOnly, DEFAULT_CHAT_ID as TP_DEFAULT_CHAT_ID } from "./tp-daily-report.mjs";
 import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watch.mjs";
+import { runBalWatch, readBalances } from "./bal-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
@@ -268,6 +269,7 @@ export default {
     if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
     ctx.waitUntil(runTpBuyWatch(env));
+    ctx.waitUntil(runTpBalWatch(env));
   },
 };
 
@@ -2018,7 +2020,7 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || k === "buywatch:state" ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state") ? k : null;
 }
 
 async function runTpBuyWatch(env) {
@@ -2038,6 +2040,21 @@ async function runTpBuyWatch(env) {
     return r;
   } catch (e) {
     safeLog("buy-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "cron-threw" };
+  }
+}
+
+// 地址余额监控：USDT / BNB 低于门槛时 @Chat_061bot 私聊主人（同求购补单提醒）
+async function runTpBalWatch(env) {
+  try {
+    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+    const r = await runBalWatch({ lock, read: addr => readBalances(addr), send: text => sendMessageOnly(token, chatId, text) });
+    if (r.some(x => x.sent || x.error)) safeLog("bal-watch", JSON.stringify(r).slice(0, 200));
+    return r;
+  } catch (e) {
+    safeLog("bal-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
     return { error: "cron-threw" };
   }
 }
