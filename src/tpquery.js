@@ -1164,11 +1164,15 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
       return { id, title: (g && g.title) || s.title || "", username: s.username || "", left: !!s.left, grant: g, lastAt: s.lastAt || g.at || 0 };
     }).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     const lines = [];
+    // 每个根的标签范围要追上级链（很多子请求）；免费套餐每次最多 50 个，群一多就会超限导致不回复。
+    // 所以 /groups 里所有群合计最多算 3 个根的范围，其余提示用 /grants 群ID 单独看。
+    let cutBudget = 3;
     for (const [i, r] of rows.entries()) {
       let line = (i + 1) + ". " + (r.title || "(无群名)") + "  ID " + r.id + (r.username ? "  @" + r.username : "") + (r.left ? "（已退出）" : "");
       if (r.grant) {
         line += "\n   已授权  " + formatRootsList(grantRoots(r.grant)) + (r.grant.note ? "\n   备注 " + r.grant.note : "");
-        line += await formatRootsCuts(env, r.grant);
+        const n = grantRoots(r.grant).length;
+        if (n <= 3 && n <= cutBudget) { cutBudget -= n; line += await formatRootsCuts(env, r.grant); }
       } else line += "\n   未授权";
       lines.push(line);
     }
