@@ -82,6 +82,8 @@ function report(r, pays, data, allPays) {
 export async function handleUpdate(update, ctx) {
   const msg = update && update.message;
   if (!msg || !msg.text) return null;
+  // 不接受私聊：私聊里发任何内容都不回复
+  if (!msg.chat || msg.chat.type === "private") return null;
   const p = parseCommand(msg.text);
   if (!p) return null;
   const chatId = String(msg.chat && msg.chat.id);

@@ -24,7 +24,7 @@ function makeCtx(env = { ALLOWED_CHATS: "-100" }) {
   };
   return { m, sent, ctx: { store, env, getData: async () => data(), send: async (t) => sent.push(t), now: () => NOW } };
 }
-const msg = (text, chat = -100) => ({ message: { message_id: 1, text, chat: { id: chat }, from: { id: 9, first_name: "客服" } } });
+const msg = (text, chat = -100) => ({ message: { message_id: 1, text, chat: { id: chat, type: chat > 0 ? "private" : "supergroup" }, from: { id: 9, first_name: "客服" } } });
 
 test("parseCommand / parseDate", () => {
   assert.deepEqual(parseCommand("/cha@meal_bot 0xab"), { cmd: "cha", args: "0xab" });
@@ -101,4 +101,10 @@ test("锁定档数不收回", async () => {
   await handleUpdate(msg("/cha " + A(2)), ctx);
   assert.match(sent.at(-1), /✅ 合格：2 档/);
   assert.match(sent.at(-1), /已锁定 2 档，不收回/);
+});
+
+test("私聊一律不回复", async () => {
+  const { ctx, sent } = makeCtx({ ALLOWED_CHATS: "-100,77" });
+  for (const t of ["/start", "/help", "/qunhao", "/cha " + A(2), "你好"]) await handleUpdate(msg(t, 77), ctx);
+  assert.equal(sent.length, 0);
 });
