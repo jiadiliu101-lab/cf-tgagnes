@@ -1,0 +1,19 @@
+# 餐补客服机器人（独立 Worker，不影响主机器人 cf-tgagnes）。部署见 .github/workflows/deploy-meal.yml。
+name = "tp-meal-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-12"
+account_id = "7561b56d30e5676bcb41c4ac059bcd55"
+workers_dev = true
+
+[vars]
+MEAL_DATA_URL = "https://tp-dashboard-aeg.pages.dev/all/meal.json"
+# 允许使用的客服群 ID（逗号分隔）。未填时只有 /qunhao、/help 可用。
+ALLOWED_CHATS = ""
+
+[[durable_objects.bindings]]
+name = "MEAL"
+class_name = "MealStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MealStore"]
