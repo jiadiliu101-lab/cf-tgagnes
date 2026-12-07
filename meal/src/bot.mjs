@@ -112,9 +112,9 @@ function report(r, tags, pays, data) {
 }
 
 function pushCut(L, r, tags) {
-  if (r.cutL1.length) L.push(`已扣除伞下其他一级 ${r.cutL1.length} 个，共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东`);
+  if (r.cutL1.length) L.push(`伞下另有看板一级 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
   if (!r.cutTags.length) return;
-  L.push(`已扣除下级备注 ${r.cutTags.length} 个，共 ${r.cutTags.reduce((s, c) => s + c.count, 0)} 个股东：`);
+  L.push(`客服已备注下级 ${r.cutTags.length} 个，共 ${r.cutTags.reduce((s, c) => s + c.count, 0)} 个股东：`);
   for (const c of r.cutTags.slice(0, 20)) {
     const e = r.ledger.get(c.addr);
     L.push(`· ${label(r, tags, c.addr)}\n  ${c.count} 个股东 · ${e.tiers} 档 ${fmtU(e.total)} U · 全线已报销 ${fmtU(e.linePaid)} U`);
