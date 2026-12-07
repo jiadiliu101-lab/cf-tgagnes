@@ -116,10 +116,8 @@ export async function handleUpdate(update, ctx) {
   if (p.cmd === "suo") {
     if (!r.isShareholder) return reply(assessText(r, view));
     if (r.isRoot) return reply("根地址不参与餐补，不能标记。");
-    const force = parts.includes("确认");
-    const note = parts.slice(1).filter((x) => x !== "确认").join(" ");
+    const note = parts.slice(1).join(" ");
     if (r.canLockTiers <= 0) return reply(assessText(r, view) + "\n\n没有可新增的档，未改动。");
-    if (r.warn && !force) return reply(assessText(r, view) + `\n\n有单线集中提示。确认仍要标记请发：/suo ${addr} 确认${note ? " " + note : ""}`);
     const from = r.lockedTiers, to = r.tiers;
     const h = { at: now, by: msg.from && msg.from.id, byName: who(msg.from), from, to, members: r.members.length, note };
     const tag = r.tag

@@ -43,16 +43,6 @@ test("截流：标记下级后上级净股东减少", () => {
   assert.ok(r.upline.length === 0);
 });
 
-test("单线预警：X 的股东集中在 B 线且 C 自己够一档", () => {
-  const idx = buildIndex(data());
-  const r = assess(idx, A(3), new Map()); // B：伞下 C + B1..B3 + C1..C5 = 9，全在 B 自己的直推… 线按直推分
-  assert.equal(r.members.length, 9);
-  const rx = assess(idx, A(2), new Map());
-  assert.equal(rx.tiers, 2);
-  assert.ok(rx.warn, "X 的 10/12 在 B 线，B 自己就够");
-  assert.equal(rx.warn.via, A(3));
-});
-
 test("根地址和非股东不能标记", async () => {
   const { ctx, sent } = makeCtx();
   await handleUpdate(msg("/suo " + A(1)), ctx);
@@ -94,11 +84,10 @@ test("标记→截流→报销→撤销流程", async () => {
   assert.match(sent.at(-1), /午餐/);
 });
 
-test("单线预警需确认", async () => {
+test("不做单线提醒，直接标记", async () => {
   const { ctx, sent, m } = makeCtx();
+  await handleUpdate(msg("/cha " + A(2)), ctx);
+  assert.doesNotMatch(sent.at(-1), /单线|确认/);
   await handleUpdate(msg("/suo " + A(2)), ctx);
-  assert.match(sent.at(-1), /确认仍要标记/);
-  assert.equal(m.has("tag:" + A(2)), false);
-  await handleUpdate(msg("/suo " + A(2) + " 确认"), ctx);
   assert.equal(m.get("tag:" + A(2)).tiers, 2);
 });

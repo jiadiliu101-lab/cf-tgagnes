@@ -3,13 +3,11 @@
 // - 申请人必须本人购买 1000U 股东。
 // - 净可用股东 = 伞下所有股东 − 已标记下级社区（含其整个伞下）。往下数遇到已标记的就整条截断。
 // - 每满 5 个净可用股东 = 一档；每档总额度 1000U，第一版开放 20%（200U）。只看购买股东，不看认购。
-// - 单线预警：净可用股东 ≥80% 在同一条直推线下，且那条线里有人自己就能申请一档时提示。
 
 export const PER_TIER = 5;
 export const TIER_TOTAL = 1000;
 export const OPEN_RATE = 0.2;
 export const TIER_USABLE = TIER_TOTAL * OPEN_RATE;
-export const SINGLE_LINE_RATE = 0.8;
 
 export const isAddr = (s) => /^0x[0-9a-fA-F]{40}$/.test(String(s || "").trim());
 export const norm = (s) => String(s || "").trim().toLowerCase();
@@ -88,13 +86,6 @@ export function assess(idx, x, tags, { paid = 0 } = {}) {
   out.cut = cut.sort((a, b) => b.count - a.count);
   out.tiers = Math.floor(members.length / PER_TIER);
   out.lines = lines(idx, x, members);
-  const top = out.lines[0];
-  out.warn = null;
-  if (top && members.length >= PER_TIER && top.members.length / members.length >= SINGLE_LINE_RATE) {
-    // 那条线里是否有人自己就够一档（不含 x 已截断的部分）
-    const base = top.members.find((m) => netArea(idx, m, tagged).members.length >= PER_TIER);
-    if (base) out.warn = { via: top.via, count: top.members.length, base };
-  }
   out.upline = [];
   let p = idx.sh[x][0], g = 0;
   while (p && g++ < 100000) { if (tagged.has(p)) out.upline.push(p); p = idx.sh[p] && idx.sh[p][0]; }
@@ -120,11 +111,10 @@ export function assessText(r, data) {
   L.push(`伞下净可用股东 ${r.members.length} 个 → ${r.tiers} 档（每 ${PER_TIER} 个一档）`);
   if (r.cut.length) L.push(`已扣除下级社区 ${r.cut.length} 个：` + r.cut.slice(0, 6).map((c) => `${short(c.addr)}（${c.count}个）`).join("、") + (r.cut.length > 6 ? " …" : ""));
   if (r.lines.length) L.push("按直推线：" + r.lines.slice(0, 6).map((l) => `${short(l.via)} ${l.members.length}个`).join("、") + (r.lines.length > 6 ? " …" : ""));
-  if (r.warn) L.push(`🔴 单线集中：${r.warn.count}/${r.members.length} 个在直推线 ${short(r.warn.via)} 下，线内 ${short(r.warn.base)} 自己就够申请，疑似蹭下级业绩，请优先批给下级。`);
   if (r.upline.length) L.push("上级已标记社区：" + r.upline.slice(0, 4).map(short).join(" › "));
   if (r.tag) L.push(`额度：${r.lockedTiers} 档 × ${fmtU(TIER_USABLE)} = ${fmtU(r.quota)} U · 已报销 ${fmtU(r.paid)} · 剩余 ${fmtU(r.remaining)}`);
   if (!r.isRoot) {
-    if (r.canLockTiers > 0) L.push(`✅ 可${r.tag ? "升档" : "标记"} ${r.canLockTiers} 档（每档开放 ${fmtU(TIER_USABLE)} U），发送 /suo ${r.addr} 确认`);
+    if (r.canLockTiers > 0) L.push(`✅ 可${r.tag ? "升档" : "标记"} ${r.canLockTiers} 档（每档开放 ${fmtU(TIER_USABLE)} U），标记发送 /suo ${r.addr}`);
     else if (!r.tag) L.push(`❌ 还差 ${PER_TIER - (r.members.length % PER_TIER)} 个净可用股东才够一档`);
   }
   if (data && data.cutText) L.push("数据截止 " + data.cutText);
