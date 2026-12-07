@@ -70,7 +70,7 @@ test("私聊不回复；未开通群只能 /qunhao", async () => {
 test("查询一级：不显示看板名字；扣除其他一级只显示数量", async () => {
   const c = makeCtx();
   const t = await say(c, "/cha " + A(2));
-  assert.match(t, /^地址 0x0+2\n一级\n伞下购买股东 12 个（不含其他一级）；去重 12 个/);
+  assert.match(t, /^地址 0x0+2\n一级\n伞下购买股东 12 个\n/);
   assert.match(t, /伞下另有看板一级 1 个（共 6 个股东），单独算额度，不计入本地址/);
   assert.doesNotMatch(t, /0x0+6/);
   assert.match(t, /总额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
@@ -85,7 +85,7 @@ test("查询一级：不显示看板名字；扣除其他一级只显示数量",
 test("不在一级伞下 / 不合格的不能备注", async () => {
   const c = makeCtx();
   assert.match(await say(c, "/bz " + A(8) + " 小张"), /不在任何一级伞下/);
-  assert.match(await say(c, "/bz " + A(41) + " 小李"), /不合格：去重购买股东 0 个/);
+  assert.match(await say(c, "/bz " + A(41) + " 小李"), /不合格：本地址自己的购买股东 0 个/);
   assert.match(await say(c, "/bz " + A(1) + " 根"), /根地址/);
   assert.equal([...c.m.keys()].filter((k) => k.startsWith("tag:")).length, 0);
 });
@@ -97,13 +97,14 @@ test("下级备注从一级扣；报销；所属一级不显示地址", async ()
   assert.match(t, /下级（上级 一级）/);
   assert.match(t, /所属一级：总额度 2,000 U · 分给下级 1,000 U · 全线已报销 0 U · 全线剩余 2,000 U/);
   assert.doesNotMatch(t, /0x0+2/);
-  assert.match(await say(c, "/cha " + A(3)), /不合格：去重购买股东 3 个/);
+  assert.match(await say(c, "/cha " + A(3)), /不合格：本地址自己的购买股东 3 个/);
   t = await say(c, "/bx " + A(4) + " 300 12-05 午餐");
   assert.match(t, /本地址可用：700 U/);
   assert.match(t, /全线已报销 300 U · 全线剩余 1,700 U/);
   assert.match(await say(c, "/bx " + A(2) + " 1200"), /超出本地址可用额度：可用 1,000 U/);
   t = await say(c, "/bx " + A(2) + " 200");
   assert.match(t, /一级本身已报销：200 U　一级本身可用：800 U/);
+  assert.match(t, /伞下购买股东 12 个，其中已备注下级 6 个，本地址自己 6 个/);
   assert.match(t, /客服已备注下级 1 个，共 6 个股东：\n· 老王 0x0+4/);
   assert.match(t, /全线已报销 500 U · 全线剩余 1,500 U/);
   t = await say(c, "/yiji");
@@ -126,7 +127,7 @@ test("一次备注多个：一级命名 + 下级备注 + 不合格", async () =>
   assert.match(t, /✅ 0x0000…0002 一级已命名「薛总社区」 · 额度 2,000 U\n/);
   assert.match(t, /✅ 0x0000…0007 一级已命名「1949社区」 · 额度 0 U（本人非股东）/);
   assert.match(t, /✅ 0x0000…0004 已备注下级「老王」1 档/);
-  assert.match(t, /❌ 0x0000…0041 小李：不合格，去重购买股东 0 个/);
+  assert.match(t, /❌ 0x0000…0041 小李：不合格，本地址自己的购买股东 0 个/);
   assert.match(t, /❌ 0x0000…0008 小张：不在任何一级伞下/);
   assert.match(await say(c, "/cha " + A(4)), /下级（上级 薛总社区（一级））[\s\S]*所属一级：薛总社区 · 总额度 2,000 U/);
   const y = await say(c, "/yiji");

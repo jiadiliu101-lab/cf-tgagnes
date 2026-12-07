@@ -90,7 +90,7 @@ function report(r, tags, pays, data) {
   if (r.isL1) {
     const e = r.ledger.get(r.addr);
     L.push((r.names && r.names.get(r.addr) ? `一级：${r.names.get(r.addr)}` : "一级") + (r.isShareholder ? "" : "（本人没有购买股东）"));
-    L.push(`伞下购买股东 ${r.pool} 个（不含其他一级）；去重 ${r.members} 个`);
+    L.push(shLine(r));
     pushCut(L, r, tags);
     L.push(`总额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
     if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
@@ -103,8 +103,8 @@ function report(r, tags, pays, data) {
     else if (!r.top) L.push("❌ 不在任何一级伞下");
     else {
       if (r.tag) L.push(`✅ 已备注 ${r.lockedTiers} 档`);
-      else L.push(r.qualified ? "✅ 合格（还未备注）" : `❌ 不合格：去重购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
-      L.push(`伞下购买股东 ${r.pool} 个；去重 ${r.members} 个`);
+      else L.push(r.qualified ? "✅ 合格（还未备注）" : `❌ 不合格：本地址自己的购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
+      L.push(shLine(r));
       pushCut(L, r, tags);
       if (r.tag) {
         const e = r.ledger.get(r.addr);
@@ -125,6 +125,12 @@ function report(r, tags, pays, data) {
   }
   if (data && data.generatedAt) L.push("链上数据更新 " + bj(data.generatedAt));
   return L.join("\n");
+}
+
+// 伞下购买股东（不含本人、不含看板其他一级那条线）；有客服备注的下级时再拆开
+function shLine(r) {
+  const sub = r.pool - r.members;
+  return sub > 0 ? `伞下购买股东 ${r.pool} 个，其中已备注下级 ${sub} 个，本地址自己 ${r.members} 个` : `伞下购买股东 ${r.pool} 个`;
 }
 
 function pushCut(L, r, tags) {
@@ -214,7 +220,7 @@ export async function handleUpdate(update, ctx) {
       if (!r.isShareholder) return fail("本人没有购买 1000U 股东");
       if (!r.top) return fail("不在任何一级伞下");
       if (!r.tag && !name) return fail("请在地址后面写名称");
-      if (!r.tag && !r.qualified) return fail(`不合格，去重购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
+      if (!r.tag && !r.qualified) return fail(`不合格，本地址自己的购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
       if (!r.tag && r.canAddTiers <= 0) return fail("上级可用额度不够分 1 档");
       const old = r.tag;
       const tiers = (old ? old.tiers : 0) + r.canAddTiers;
