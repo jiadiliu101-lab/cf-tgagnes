@@ -2,6 +2,7 @@
 // ctx = { store: {get, put, delete, list}, getData, send(text, msg), env, now() 秒, botUsername() }
 // 存储：tag:<地址> = {name, tiers, at, byName, history}；pay:<地址> = [{date, amt, note, at, byName}]
 import { assess, ledger, buildIndex, isAddr, norm, fmtU, bj, r2, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
+import { LEVEL1 } from "./level1.mjs";
 
 export const COMMANDS = [
   ["cha", "查询：/cha 地址"],
@@ -16,15 +17,15 @@ const ALL = new Set([...COMMANDS.map(([c]) => c), "qunhao", "start"]);
 
 const HELP = [
   "餐补查询机器人",
-  "@机器人 地址 名称（或 /bz 地址 名称）— 添加备注。先备注最顶上的社区地址（一级），再备注下级。再发一次可改名 / 升档。",
-  "/yiji — 所有一级：总额度、分给下级、全线已报销、全线剩余",
-  "/cha 地址 — 是否合格、去重购买股东、额度、报销记录、所属一级",
-  "/bx 地址 金额 日期 备注 — 录入已报销（日期如 12-05，不写为今天），从该备注地址可用额度扣",
+  "@机器人 地址 名称（或 /bz 地址 名称）— 备注下级（必须在看板一级伞下）。再发一次可改名 / 升档。",
+  "/yiji — 一级合计：总额度、全线已报销、全线剩余",
+  "/cha 地址 — 是否合格、去重购买股东、额度、报销记录、所属一级额度",
+  "/bx 地址 金额 日期 备注 — 录入已报销（日期如 12-05，不写为今天），从该地址可用额度扣",
   "/chehui 地址 — 撤回该地址最后一笔报销",
   "/scbz 地址 — 删除备注（没有报销、没有下级备注时）",
   "",
-  `规则：本人购买 1000U 股东，伞下去重购买股东满 ${PER_TIER} 个才能备注；每满 ${PER_TIER} 个（${fmtU(TIER_TOTAL)} U）= 1 档，开放 20% = ${fmtU(TIER_USABLE)} U。`,
-  "下级备注的额度从上级备注里扣出来；所有额度最终归属一级。",
+  `规则：每满 ${PER_TIER} 个去重购买股东（${fmtU(TIER_TOTAL)} U）= 1 档，开放 20% = ${fmtU(TIER_USABLE)} U。`,
+  `下级备注：本人购买 1000U 股东，伞下去重满 ${PER_TIER} 个；额度从上级里扣，最终归属一级。`,
 ].join("\n");
 
 export function parseCommand(text, botUsername) {
@@ -63,52 +64,67 @@ async function loadAll(store, prefix) {
   return m;
 }
 
-const countDesc = (L, e) => e.children.reduce((s, c) => s + 1 + countDesc(L, L.get(c)), 0);
 const nameOf = (tags, a) => (tags.get(a) && tags.get(a).name) || "";
-const label = (tags, a) => `${nameOf(tags, a) || "未命名"} ${a}`;
+// 一级地址和名字群里不显示
+const label = (r, tags, a) => (r.ledger.get(a) && r.ledger.get(a).isL1 ? "一级" : `${nameOf(tags, a) || "未命名"} ${a}`);
 
 function report(r, tags, pays, data) {
   const L = ["地址 " + r.addr];
-  if (r.tag) L.push(`备注：${r.tag.name || "未命名"} · ${r.parent ? "下级（上级 " + label(tags, r.parent) + "）" : "一级"}`);
-  if (!r.isShareholder) L.push("❌ 不合格：本人没有购买 1000U 股东");
-  else if (r.isRoot) L.push("❌ 根地址不参与餐补");
-  else {
-    if (r.tag) L.push(`✅ 已备注 ${r.lockedTiers} 档`);
-    else L.push(r.qualified ? "✅ 合格（还未备注）" : `❌ 不合格：去重购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
-    L.push(`伞下购买股东 ${r.full} 个；去重 ${r.members} 个`);
-    if (r.cut.length) {
-      L.push(`已扣除下级备注 ${r.cut.length} 个，共 ${r.cut.reduce((s, c) => s + c.count, 0)} 个股东：`);
-      for (const c of r.cut.slice(0, 20)) {
-        const e = r.ledger.get(c.addr);
-        L.push(`· ${label(tags, c.addr)}\n  ${c.count} 个股东 · ${e.tiers} 档 ${fmtU(e.total)} U · 全线已报销 ${fmtU(e.linePaid)} U`);
+  if (r.isRoot) { L.push("❌ 根地址不参与餐补"); return L.join("\n"); }
+  if (r.isL1) {
+    const e = r.ledger.get(r.addr);
+    L.push("一级" + (r.isShareholder ? "" : "（本人没有购买股东）"));
+    L.push(`伞下购买股东 ${r.pool} 个（不含其他一级）；去重 ${r.members} 个`);
+    pushCut(L, r, tags);
+    L.push(`总额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
+    if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
+    L.push(`一级本身已报销：${fmtU(e.ownPaid)} U　一级本身可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
+    L.push(`全线已报销 ${fmtU(e.linePaid)} U · 全线剩余 ${fmtU(e.lineRemaining)} U`);
+    pushPays(L, pays, r.addr);
+  } else {
+    if (r.tag) L.push(`备注：${r.tag.name || "未命名"} · 下级（上级 ${label(r, tags, r.parent)}）`);
+    if (!r.isShareholder) L.push("❌ 不合格：本人没有购买 1000U 股东");
+    else if (!r.top) L.push("❌ 不在任何一级伞下");
+    else {
+      if (r.tag) L.push(`✅ 已备注 ${r.lockedTiers} 档`);
+      else L.push(r.qualified ? "✅ 合格（还未备注）" : `❌ 不合格：去重购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
+      L.push(`伞下购买股东 ${r.pool} 个；去重 ${r.members} 个`);
+      pushCut(L, r, tags);
+      if (r.tag) {
+        const e = r.ledger.get(r.addr);
+        L.push(`额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
+        if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
+        L.push(`本地址已报销：${fmtU(e.ownPaid)} U　本地址可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
+        pushPays(L, pays, r.addr);
       }
-      if (r.cut.length > 20) L.push(`… 另有 ${r.cut.length - 20} 个`);
+      if (r.canAddTiers > 0) {
+        const from = `，从上级 ${label(r, tags, r.parent)} 扣`;
+        L.push(r.tag ? `⬆️ 可升 ${r.canAddTiers} 档（+${fmtU(r.canAddTiers * TIER_USABLE)} U${from}），再备注一次即可`
+                     : `可备注 ${r.canAddTiers} 档 = ${fmtU(r.canAddTiers * TIER_USABLE)} U${from}。发送：/bz ${r.addr} 名称`);
+      }
+      if (r.blockedByParent) L.push(`⚠️ 上级 ${label(r, tags, r.parent)} 可用额度只剩 ${fmtU(Math.max(0, r.parentAvail))} U，不够分出更多档`);
+      const t = r.ledger.get(r.top);
+      L.push(`所属一级：总额度 ${fmtU(t.total)} U · 分给下级 ${fmtU(t.allocated)} U · 全线已报销 ${fmtU(t.linePaid)} U · 全线剩余 ${fmtU(t.lineRemaining)} U`);
     }
-    if (r.tag) {
-      const e = r.ledger.get(r.addr);
-      L.push(`额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
-      if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
-      L.push(`本地址已报销：${fmtU(e.ownPaid)} U　本地址可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
-      const list = pays.get(r.addr) || [];
-      L.push(list.length ? "报销记录：\n" + list.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n") : "报销记录：无");
-    }
-    if (r.canAddTiers > 0) {
-      const from = r.parent ? `，从上级 ${label(tags, r.parent)} 扣` : "";
-      L.push(r.tag ? `⬆️ 可升 ${r.canAddTiers} 档（+${fmtU(r.canAddTiers * TIER_USABLE)} U${from}），再备注一次即可`
-                   : `可备注 ${r.canAddTiers} 档 = ${fmtU(r.canAddTiers * TIER_USABLE)} U${from}。发送：/bz ${r.addr} 名称`);
-    }
-    if (r.blockedByParent) L.push(`⚠️ 上级 ${label(tags, r.parent)} 可用额度只剩 ${fmtU(Math.max(0, r.parentAvail))} U，不够分出更多档`);
-  }
-  const top = r.top && r.top !== r.addr ? r.top : (r.tag && !r.parent ? null : r.top);
-  if (top) {
-    const t = r.ledger.get(top);
-    L.push(`所属一级：${label(tags, top)}\n  总额度 ${fmtU(t.total)} U · 分给下级 ${fmtU(t.allocated)} U · 全线已报销 ${fmtU(t.linePaid)} U · 全线剩余 ${fmtU(t.lineRemaining)} U`);
-  } else if (r.tag && !r.parent) {
-    const t = r.ledger.get(r.addr);
-    L.push(`一级全线：总额度 ${fmtU(t.total)} U · 全线已报销 ${fmtU(t.linePaid)} U · 全线剩余 ${fmtU(t.lineRemaining)} U`);
   }
   if (data && data.generatedAt) L.push("链上数据更新 " + bj(data.generatedAt));
   return L.join("\n");
+}
+
+function pushCut(L, r, tags) {
+  if (r.cutL1.length) L.push(`已扣除伞下其他一级 ${r.cutL1.length} 个，共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东`);
+  if (!r.cutTags.length) return;
+  L.push(`已扣除下级备注 ${r.cutTags.length} 个，共 ${r.cutTags.reduce((s, c) => s + c.count, 0)} 个股东：`);
+  for (const c of r.cutTags.slice(0, 20)) {
+    const e = r.ledger.get(c.addr);
+    L.push(`· ${label(r, tags, c.addr)}\n  ${c.count} 个股东 · ${e.tiers} 档 ${fmtU(e.total)} U · 全线已报销 ${fmtU(e.linePaid)} U`);
+  }
+  if (r.cutTags.length > 20) L.push(`… 另有 ${r.cutTags.length - 20} 个`);
+}
+
+function pushPays(L, pays, a) {
+  const list = pays.get(a) || [];
+  L.push(list.length ? "报销记录：\n" + list.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n") : "报销记录：无");
 }
 
 /** 处理一条 Telegram update，返回发送的文字（测试用）。 */
@@ -130,15 +146,19 @@ export async function handleUpdate(update, ctx) {
   if (p.cmd === "yiji") {
     const data = await ctx.getData();
     if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
-    const idx = buildIndex(data);
+    const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1") });
     const tags = await loadAll(store, "tag:");
     const L = ledger(idx, tags, await loadAll(store, "pay:"));
-    const tops = [...L.values()].filter((e) => !e.parent);
-    if (!tops.length) return reply("还没有一级备注。先 @机器人 地址 名称 备注最顶上的社区地址。");
-    const sum = (k) => tops.reduce((s, e) => s + e[k], 0);
-    const lines = tops.sort((a, b) => b.total - a.total).map((e) =>
-      `${label(tags, e.addr)}\n  ${e.tiers} 档 · 总额度 ${fmtU(e.total)} U · 分给下级 ${fmtU(e.allocated)} U（${countDesc(L, e)} 个下级备注）· 全线已报销 ${fmtU(e.linePaid)} U · 全线剩余 ${fmtU(e.lineRemaining)} U`);
-    return reply([`一级 ${tops.length} 个：总额度 ${fmtU(sum("total"))} U · 全线已报销 ${fmtU(sum("linePaid"))} U · 全线剩余 ${fmtU(sum("lineRemaining"))} U`, ...lines].join("\n"));
+    const tops = [...L.values()].filter((e) => e.isL1);
+    const sum = (k) => r2(tops.reduce((s, e) => s + e[k], 0));
+    const n = tops.filter((e) => e.total > 0).length;
+    const subs = [...L.values()].filter((e) => !e.isL1).length;
+    return reply([
+      `一级 ${tops.length} 个，其中有额度 ${n} 个`,
+      `总额度 ${fmtU(sum("total"))} U · 分给下级备注 ${fmtU(sum("allocated"))} U（${subs} 个下级备注）`,
+      `全线已报销 ${fmtU(sum("linePaid"))} U · 全线剩余 ${fmtU(sum("lineRemaining"))} U`,
+      data.generatedAt ? "链上数据更新 " + bj(data.generatedAt) : "",
+    ].filter(Boolean).join("\n"));
   }
 
   const parts = p.args.split(/\s+/).filter(Boolean);
@@ -149,7 +169,7 @@ export async function handleUpdate(update, ctx) {
 
   const data = await ctx.getData();
   if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
-  const idx = buildIndex(data);
+  const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1") });
   const tags = await loadAll(store, "tag:");
   const pays = await loadAll(store, "pay:");
   const view = () => report(assess(idx, addr, tags, pays), tags, pays, data);
@@ -159,7 +179,8 @@ export async function handleUpdate(update, ctx) {
 
   if (p.cmd === "bz") {
     const name = rest.join(" ").slice(0, 40);
-    if (!r.isShareholder || r.isRoot) return reply("未备注。\n" + view());
+    if (r.isL1) return reply("这是一级地址，不用备注。\n\n" + view());
+    if (!r.isShareholder || r.isRoot || !r.top) return reply("未备注。\n" + view());
     if (!r.tag && !name) return reply(`请在地址后面写名称：@机器人 ${addr} 名称`);
     if (!r.tag && !r.qualified) return reply("未备注：不合格。\n" + view());
     if (!r.tag && r.canAddTiers <= 0) return reply("未备注：上级可用额度不够分 1 档。\n" + view());
@@ -176,7 +197,7 @@ export async function handleUpdate(update, ctx) {
   }
 
   if (p.cmd === "scbz") {
-    if (!r.tag) return reply("这个地址没有备注。");
+    if (!r.tag || r.isL1) return reply("这个地址没有群里的备注。");
     const e = r.ledger.get(addr);
     if ((pays.get(addr) || []).length) return reply("已有报销记录，不能删除备注。");
     if (e.children.length) return reply(`下面还有 ${e.children.length} 个下级备注，不能删除。`);
@@ -186,7 +207,7 @@ export async function handleUpdate(update, ctx) {
   }
 
   if (p.cmd === "bx") {
-    if (!r.tag) return reply("这个地址还没有备注，不能录入报销。先 @机器人 地址 名称 备注。\n\n" + view());
+    if (!r.tag && !r.isL1) return reply("这个地址还没有备注，不能录入报销。先 @机器人 地址 名称 备注。\n\n" + view());
     const amtS = rest[0] || "";
     const amt = Number(amtS);
     if (!/^\d+(\.\d{1,2})?$/.test(amtS) || !(amt > 0)) return reply("金额不对。格式：/bx 地址 150 12-05 备注");
