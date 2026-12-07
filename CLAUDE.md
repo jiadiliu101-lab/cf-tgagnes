@@ -40,7 +40,7 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 只提醒一次：状态存在 store 的 `buywatch:state`；补回门槛以上后，下次再低于才再提醒。订单来自看板 `/v2/data-core.json`。
 
 ## 地址余额监控（2026-12-06 起，`src/bal-watch.mjs`）
-- 每 10 分钟查 BSC 上 `0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873`：USDT（`0x55d3…7955`）< 100 或 BNB < 0.005 时，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。
+- 每 10 分钟查 BSC 上 `0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873`：USDT（`0x55d3…7955`）< 200（12-07 用户从 100 改为 200）或 BNB < 0.005 时，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。
 - 每项只提醒一次：状态存 `balwatch:state`；充回门槛以上后，下次再低于才再提醒。要加地址 / 改门槛改 `WATCHES`。
 
 ## 查询卡片的大区 / 小区（2026-12-05 起，用户定的规则）
