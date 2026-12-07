@@ -75,7 +75,11 @@ test("查询一级：不显示看板名字；扣除其他一级只显示数量",
   assert.doesNotMatch(t, /0x0+6/);
   assert.match(t, /总额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
   assert.match(await say(c, "/cha " + A(7)), /一级（本人没有购买股东）[\s\S]*总额度：0 档/);
-  assert.match(await say(c, "/bz " + A(2) + " 薛总"), /一级地址，不用备注/);
+  let t2 = await say(c, "/bz " + A(2) + " 薛总社区");
+  assert.match(t2, /✅ 一级已命名「薛总社区」/);
+  assert.match(t2, /一级：薛总社区\n/);
+  assert.match(await say(c, "/bz " + A(2) + " 薛总社区"), /名字没有变化/);
+  assert.match(await say(c, "/scbz " + A(2)), /已删除一级社区名「薛总社区」（额度不变）/);
 });
 
 test("不在一级伞下 / 不合格的不能备注", async () => {
@@ -89,7 +93,7 @@ test("不在一级伞下 / 不合格的不能备注", async () => {
 test("下级备注从一级扣；报销；所属一级不显示地址", async () => {
   const c = makeCtx();
   let t = await say(c, "@meal_bot " + A(4) + " 老王");
-  assert.match(t, /已备注「老王」1 档/);
+  assert.match(t, /已备注下级「老王」1 档/);
   assert.match(t, /下级（上级 一级）/);
   assert.match(t, /所属一级：总额度 2,000 U · 分给下级 1,000 U · 全线已报销 0 U · 全线剩余 2,000 U/);
   assert.doesNotMatch(t, /0x0+2/);
@@ -113,4 +117,19 @@ test("上级可用额度不够时不能备注", async () => {
   const c = makeCtx();
   await say(c, "/bx " + A(2) + " 1500");
   assert.match(await say(c, "/bz " + A(4) + " 老王"), /上级可用额度不够分 1 档/);
+});
+
+test("一次备注多个：一级命名 + 下级备注 + 不合格", async () => {
+  const c = makeCtx();
+  const t = await say(c, `@meal_bot\n${A(2)} 薛总社区\n${A(7)} 1949社区\n${A(4)} 老王\n${A(41)} 小李\n${A(8)} 小张`);
+  assert.match(t, /^批量备注 5 个：/);
+  assert.match(t, /✅ 0x0000…0002 一级已命名「薛总社区」 · 额度 2,000 U\n/);
+  assert.match(t, /✅ 0x0000…0007 一级已命名「1949社区」 · 额度 0 U（本人非股东）/);
+  assert.match(t, /✅ 0x0000…0004 已备注下级「老王」1 档/);
+  assert.match(t, /❌ 0x0000…0041 小李：不合格，去重购买股东 0 个/);
+  assert.match(t, /❌ 0x0000…0008 小张：不在任何一级伞下/);
+  assert.match(await say(c, "/cha " + A(4)), /下级（上级 薛总社区（一级））[\s\S]*所属一级：薛总社区 · 总额度 2,000 U/);
+  const y = await say(c, "/yiji");
+  assert.match(y, /已命名的一级：\n· 薛总社区：2 档 · 总额度 2,000 U · 分给下级 1,000 U/);
+  assert.match(y, /· 1949社区：0 档/);
 });
