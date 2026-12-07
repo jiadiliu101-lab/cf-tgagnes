@@ -71,7 +71,7 @@ test("查询一级：不显示看板名字；扣除其他一级只显示数量",
   const c = makeCtx();
   const t = await say(c, "/cha " + A(2));
   assert.match(t, /^地址 0x0+2\n一级\n伞下购买股东 12 个（不含其他一级）；去重 12 个/);
-  assert.match(t, /已扣除伞下其他一级 1 个，共 6 个股东/);
+  assert.match(t, /伞下另有看板一级 1 个（共 6 个股东），单独算额度，不计入本地址/);
   assert.doesNotMatch(t, /0x0+6/);
   assert.match(t, /总额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
   assert.match(await say(c, "/cha " + A(7)), /一级（本人没有购买股东）[\s\S]*总额度：0 档/);
@@ -100,7 +100,7 @@ test("下级备注从一级扣；报销；所属一级不显示地址", async ()
   assert.match(await say(c, "/bx " + A(2) + " 1200"), /超出本地址可用额度：可用 1,000 U/);
   t = await say(c, "/bx " + A(2) + " 200");
   assert.match(t, /一级本身已报销：200 U　一级本身可用：800 U/);
-  assert.match(t, /已扣除下级备注 1 个，共 6 个股东：\n· 老王 0x0+4/);
+  assert.match(t, /客服已备注下级 1 个，共 6 个股东：\n· 老王 0x0+4/);
   assert.match(t, /全线已报销 500 U · 全线剩余 1,500 U/);
   t = await say(c, "/yiji");
   assert.match(t, /一级 3 个，其中有额度 2 个\n总额度 3,000 U · 分给下级备注 1,000 U（1 个下级备注）\n全线已报销 500 U · 全线剩余 2,500 U/);
