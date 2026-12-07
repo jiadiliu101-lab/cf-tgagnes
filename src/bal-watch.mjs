@@ -4,7 +4,7 @@
 export const USDT_BSC = "0x55d398326f99059fF775485246999027B3197955"; // 18 位小数
 export const STATE_KEY = "balwatch:state";
 export const WATCHES = [
-  { addr: "0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873", usdtMin: 100, bnbMin: 0.005 },
+  { addr: "0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873", usdtMin: 200, bnbMin: 0.005 },
 ];
 const RPCS = ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://bsc-dataseed1.defibit.io"];
 

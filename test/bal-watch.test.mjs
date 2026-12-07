@@ -7,7 +7,7 @@ const W = WATCHES[0];
 
 test('监控地址和门槛', () => {
   assert.equal(W.addr, '0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873');
-  assert.equal(W.usdtMin, 100); assert.equal(W.bnbMin, 0.005);
+  assert.equal(W.usdtMin, 200); assert.equal(W.bnbMin, 0.005);
 });
 
 test('读余额：BNB 用 getBalance，USDT 用 balanceOf', async () => {
@@ -33,21 +33,21 @@ test('第一个节点失败换下一个', async () => {
 
 test('都够：不提醒', async () => {
   const sent = [];
-  const r = await runBalWatch({ lock: memLock(), read: async () => ({ usdt: 100, bnb: 0.005 }), send: async t => { sent.push(t); return { ok: true }; } });
+  const r = await runBalWatch({ lock: memLock(), read: async () => ({ usdt: 200, bnb: 0.005 }), send: async t => { sent.push(t); return { ok: true }; } });
   assert.equal(sent.length, 0); assert.equal(r[0].skipped, 'ok');
 });
 
 test('USDT 低：提醒一次；充回后再低于再提醒；BNB 后来也低时再提醒', async () => {
   const lock = memLock(); const sent = [];
-  let bal = { usdt: 99.5, bnb: 0.01 };
+  let bal = { usdt: 199.5, bnb: 0.01 };
   const deps = { lock, read: async () => bal, send: async t => { sent.push(t); return { ok: true }; } };
   assert.equal((await runBalWatch(deps))[0].sent, true);
-  assert.match(sent[0], /USDT：99\.5（低于 100）/); assert.match(sent[0], /BNB：0\.01$/m);
+  assert.match(sent[0], /USDT：199\.5（低于 200）/); assert.match(sent[0], /BNB：0\.01$/m);
   assert.equal((await runBalWatch(deps))[0].skipped, 'already-alerted');
-  bal = { usdt: 99, bnb: 0.004 };
+  bal = { usdt: 199, bnb: 0.004 };
   assert.equal((await runBalWatch(deps))[0].sent, true); // BNB 新低于
   assert.match(sent[1], /BNB：0\.004（低于 0\.005）/);
-  bal = { usdt: 200, bnb: 0.01 };
+  bal = { usdt: 300, bnb: 0.01 };
   assert.equal((await runBalWatch(deps))[0].skipped, 'ok');
   bal = { usdt: 50, bnb: 0.01 };
   assert.equal((await runBalWatch(deps))[0].sent, true);
