@@ -1,79 +1,112 @@
 // 餐补客服查询机器人：命令处理（不依赖 Cloudflare，方便单元测试）。
-// ctx = { store: {get, put, delete, list}, getData: async () => meal.json, send: async (text, msg) => void, env, now: () => 秒 }
-// 存储：tag:<地址> = {tiers 报销时锁定的档数, at, byName}；pay:<地址> = [{date, amt, note, at, byName}]
-import { assess, buildIndex, isAddr, norm, short, fmtU, bj, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
+// ctx = { store: {get, put, delete, list}, getData, send(text, msg), env, now() 秒, botUsername() }
+// 存储：tag:<地址> = {name, tiers, at, byName, history}；pay:<地址> = [{date, amt, note, at, byName}]
+import { assess, ledger, buildIndex, isAddr, norm, fmtU, bj, r2, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
 
 export const COMMANDS = [
-  ["cha", "查询地址：/cha 地址"],
+  ["cha", "查询：/cha 地址"],
+  ["yiji", "所有一级的额度汇总"],
+  ["bz", "添加备注：/bz 地址 名称（或 @机器人 地址 名称）"],
   ["bx", "录入已报销：/bx 地址 金额 日期 备注"],
-  ["chehui", "撤回该地址最后一笔报销：/chehui 地址"],
-  ["qunhao", "显示本群 ID"],
+  ["chehui", "撤回最后一笔报销：/chehui 地址"],
+  ["scbz", "删除备注（无报销、无下级备注时）：/scbz 地址"],
   ["help", "使用说明"],
 ];
+const ALL = new Set([...COMMANDS.map(([c]) => c), "qunhao", "start"]);
 
 const HELP = [
   "餐补查询机器人",
-  "/cha 地址 — 查询是否合格、去重购买股东、额度、已报销记录",
-  "/bx 地址 金额 日期 备注 — 录入已报销金额，从可用额度里扣（日期如 2026-12-05 或 12-05，不写就是今天）",
-  "/chehui 地址 — 录错时撤回该地址最后一笔报销",
+  "@机器人 地址 名称（或 /bz 地址 名称）— 添加备注。先备注最顶上的社区地址（一级），再备注下级。再发一次可改名 / 升档。",
+  "/yiji — 所有一级：总额度、分给下级、全线已报销、全线剩余",
+  "/cha 地址 — 是否合格、去重购买股东、额度、报销记录、所属一级",
+  "/bx 地址 金额 日期 备注 — 录入已报销（日期如 12-05，不写为今天），从该备注地址可用额度扣",
+  "/chehui 地址 — 撤回该地址最后一笔报销",
+  "/scbz 地址 — 删除备注（没有报销、没有下级备注时）",
   "",
-  `规则：本人购买 1000U 股东；伞下去重购买股东每满 ${PER_TIER} 个 = 1 档，每档 ${fmtU(TIER_TOTAL)} U 业绩，开放 20% = ${fmtU(TIER_USABLE)} U 可用。`,
-  "去重：下级地址已有报销时，它整条伞下不再算给上级。",
+  `规则：本人购买 1000U 股东，伞下去重购买股东满 ${PER_TIER} 个才能备注；每满 ${PER_TIER} 个（${fmtU(TIER_TOTAL)} U）= 1 档，开放 20% = ${fmtU(TIER_USABLE)} U。`,
+  "下级备注的额度从上级备注里扣出来；所有额度最终归属一级。",
 ].join("\n");
 
-export function parseCommand(text) {
-  const m = String(text || "").trim().match(/^\/([a-zA-Z_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/);
-  if (!m) return null;
-  return { cmd: m[1].toLowerCase(), args: (m[2] || "").trim() };
+export function parseCommand(text, botUsername) {
+  const s = String(text || "").trim();
+  const m = s.match(/^\/([a-zA-Z_]+)(?:@(\S+))?(?:\s+([\s\S]*))?$/);
+  if (m) {
+    if (m[2] && botUsername && m[2].toLowerCase() !== botUsername.toLowerCase()) return null;
+    return { cmd: m[1].toLowerCase(), args: (m[3] || "").trim() };
+  }
+  // @机器人 0x地址 名称（@ 可在任意位置）
+  if (botUsername) {
+    const at = new RegExp("@" + botUsername.replace(/[^A-Za-z0-9_]/g, "") + "\\b", "i");
+    if (at.test(s)) return { cmd: "bz", args: s.replace(at, " ").replace(/\s+/g, " ").trim() };
+  }
+  return null;
 }
 
-const allowedChats = (env) => String((env && env.ALLOWED_CHATS) || "").split(/[,\s]+/).filter(Boolean);
-const who = (f) => (f ? [f.first_name, f.last_name].filter(Boolean).join(" ") || f.username || String(f.id) : "—");
-const todayBj = (sec) => bj(sec).slice(0, 10);
-
-/** 日期：2026-12-05 / 2026.12.5 / 12-05 / 12/5 / 12月5日 / 12月5号。返回 YYYY-MM-DD 或 null。 */
+/** 日期：2026-12-05 / 2026.12.5 / 12-05 / 12/5 / 12月5日。返回 YYYY-MM-DD 或 null。 */
 export function parseDate(s, nowSec) {
   const t = String(s || "").trim();
   let y, mo, d, m;
   if ((m = t.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})[日号]?$/))) [y, mo, d] = [+m[1], +m[2], +m[3]];
-  else if ((m = t.match(/^(\d{1,2})[-/.月](\d{1,2})[日号]?$/))) { y = +todayBj(nowSec).slice(0, 4); [mo, d] = [+m[1], +m[2]]; }
+  else if ((m = t.match(/^(\d{1,2})[-/.月](\d{1,2})[日号]?$/))) { y = +bj(nowSec).slice(0, 4); [mo, d] = [+m[1], +m[2]]; }
   else return null;
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
   const iso = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   return new Date(iso + "T00:00:00Z").toISOString().slice(0, 10) === iso ? iso : null;
 }
 
-async function loadTags(store) {
+const allowedChats = (env) => String((env && env.ALLOWED_CHATS) || "").split(/[,\s]+/).filter(Boolean);
+const who = (f) => (f ? [f.first_name, f.last_name].filter(Boolean).join(" ") || f.username || String(f.id) : "—");
+
+async function loadAll(store, prefix) {
   const m = new Map();
-  for (const [k, v] of await store.list({ prefix: "tag:" })) m.set(k.slice(4), v);
+  for (const [k, v] of await store.list({ prefix })) m.set(k.slice(prefix.length), v);
   return m;
 }
 
-function report(r, pays, data, allPays) {
+const countDesc = (L, e) => e.children.reduce((s, c) => s + 1 + countDesc(L, L.get(c)), 0);
+const nameOf = (tags, a) => (tags.get(a) && tags.get(a).name) || "";
+const label = (tags, a) => `${nameOf(tags, a) || "未命名"} ${a}`;
+
+function report(r, tags, pays, data) {
   const L = ["地址 " + r.addr];
-  if (!r.isShareholder) {
-    L.push("❌ 不合格：本人没有购买 1000U 股东");
-  } else if (r.isRoot) {
-    L.push("❌ 根地址不参与餐补");
-  } else {
-    const ok = r.effTiers > 0;
-    L.push(ok ? `✅ 合格：${r.effTiers} 档` : `❌ 不合格：去重购买股东不足 ${PER_TIER} 个，还差 ${PER_TIER - (r.members.length % PER_TIER)} 个`);
-    L.push(`去重购买股东：${r.members.length} 个（${fmtU(r.members.length * 1000)} U）`);
+  if (r.tag) L.push(`备注：${r.tag.name || "未命名"} · ${r.parent ? "下级（上级 " + label(tags, r.parent) + "）" : "一级"}`);
+  if (!r.isShareholder) L.push("❌ 不合格：本人没有购买 1000U 股东");
+  else if (r.isRoot) L.push("❌ 根地址不参与餐补");
+  else {
+    if (r.tag) L.push(`✅ 已备注 ${r.lockedTiers} 档`);
+    else L.push(r.qualified ? "✅ 合格（还未备注）" : `❌ 不合格：去重购买股东 ${r.members} 个，不足 ${PER_TIER} 个`);
+    L.push(`伞下购买股东 ${r.full} 个；去重 ${r.members} 个`);
     if (r.cut.length) {
-      const n = r.cut.reduce((s, c) => s + c.count, 0);
-      L.push(`已扣除下级已报销地址 ${r.cut.length} 个，共 ${n} 个股东：`);
+      L.push(`已扣除下级备注 ${r.cut.length} 个，共 ${r.cut.reduce((s, c) => s + c.count, 0)} 个股东：`);
       for (const c of r.cut.slice(0, 20)) {
-        const ps = (allPays && allPays.get(c.addr)) || [];
-        L.push(`· ${c.addr}\n  ${c.count} 个股东 · 已报销 ${fmtU(ps.reduce((s, x) => s + (Number(x.amt) || 0), 0))} U（${ps.map((x) => `${x.date} ${fmtU(x.amt)}U`).join("、") || "—"}）`);
+        const e = r.ledger.get(c.addr);
+        L.push(`· ${label(tags, c.addr)}\n  ${c.count} 个股东 · ${e.tiers} 档 ${fmtU(e.total)} U · 全线已报销 ${fmtU(e.linePaid)} U`);
       }
       if (r.cut.length > 20) L.push(`… 另有 ${r.cut.length - 20} 个`);
     }
-    if (r.effTiers > r.tiers) L.push(`（报销时已锁定 ${r.lockedTiers} 档，不收回）`);
-    L.push(`考核额度：${r.effTiers} 档（${fmtU(r.effTiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(r.quota)} U`);
-    L.push(`已报销：${fmtU(r.paid)} U　剩余可用：${fmtU(r.remaining)} U${r.paid > r.quota ? "　⚠️ 已超额 " + fmtU(r.paid - r.quota) + " U" : ""}`);
+    if (r.tag) {
+      const e = r.ledger.get(r.addr);
+      L.push(`额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
+      if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
+      L.push(`本地址已报销：${fmtU(e.ownPaid)} U　本地址可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
+      const list = pays.get(r.addr) || [];
+      L.push(list.length ? "报销记录：\n" + list.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n") : "报销记录：无");
+    }
+    if (r.canAddTiers > 0) {
+      const from = r.parent ? `，从上级 ${label(tags, r.parent)} 扣` : "";
+      L.push(r.tag ? `⬆️ 可升 ${r.canAddTiers} 档（+${fmtU(r.canAddTiers * TIER_USABLE)} U${from}），再备注一次即可`
+                   : `可备注 ${r.canAddTiers} 档 = ${fmtU(r.canAddTiers * TIER_USABLE)} U${from}。发送：/bz ${r.addr} 名称`);
+    }
+    if (r.blockedByParent) L.push(`⚠️ 上级 ${label(tags, r.parent)} 可用额度只剩 ${fmtU(Math.max(0, r.parentAvail))} U，不够分出更多档`);
   }
-  if (pays.length) L.push("报销记录：\n" + pays.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n"));
-  else if (r.isShareholder && !r.isRoot) L.push("报销记录：无");
+  const top = r.top && r.top !== r.addr ? r.top : (r.tag && !r.parent ? null : r.top);
+  if (top) {
+    const t = r.ledger.get(top);
+    L.push(`所属一级：${label(tags, top)}\n  总额度 ${fmtU(t.total)} U · 分给下级 ${fmtU(t.allocated)} U · 全线已报销 ${fmtU(t.linePaid)} U · 全线剩余 ${fmtU(t.lineRemaining)} U`);
+  } else if (r.tag && !r.parent) {
+    const t = r.ledger.get(r.addr);
+    L.push(`一级全线：总额度 ${fmtU(t.total)} U · 全线已报销 ${fmtU(t.linePaid)} U · 全线剩余 ${fmtU(t.lineRemaining)} U`);
+  }
   if (data && data.generatedAt) L.push("链上数据更新 " + bj(data.generatedAt));
   return L.join("\n");
 }
@@ -82,62 +115,99 @@ function report(r, pays, data, allPays) {
 export async function handleUpdate(update, ctx) {
   const msg = update && update.message;
   if (!msg || !msg.text) return null;
-  // 不接受私聊：私聊里发任何内容都不回复
-  if (!msg.chat || msg.chat.type === "private") return null;
-  const p = parseCommand(msg.text);
-  if (!p) return null;
-  const chatId = String(msg.chat && msg.chat.id);
+  if (!msg.chat || msg.chat.type === "private") return null; // 不接受私聊
+  const p = parseCommand(msg.text, ctx.botUsername ? await ctx.botUsername() : null);
+  if (!p || !ALL.has(p.cmd)) return null;
+  const chatId = String(msg.chat.id);
   const reply = async (t) => { await ctx.send(t, msg); return t; };
 
   if (p.cmd === "qunhao") return reply(`本群 ID：${chatId}`);
-  if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
-  if (!COMMANDS.some(([c]) => c === p.cmd)) return null;
   if (!allowedChats(ctx.env).includes(chatId)) return reply("本群未开通。把 /qunhao 显示的群 ID 发给管理员开通。");
+  if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
 
   const { store } = ctx;
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);
+  if (p.cmd === "yiji") {
+    const data = await ctx.getData();
+    if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
+    const idx = buildIndex(data);
+    const tags = await loadAll(store, "tag:");
+    const L = ledger(idx, tags, await loadAll(store, "pay:"));
+    const tops = [...L.values()].filter((e) => !e.parent);
+    if (!tops.length) return reply("还没有一级备注。先 @机器人 地址 名称 备注最顶上的社区地址。");
+    const sum = (k) => tops.reduce((s, e) => s + e[k], 0);
+    const lines = tops.sort((a, b) => b.total - a.total).map((e) =>
+      `${label(tags, e.addr)}\n  ${e.tiers} 档 · 总额度 ${fmtU(e.total)} U · 分给下级 ${fmtU(e.allocated)} U（${countDesc(L, e)} 个下级备注）· 全线已报销 ${fmtU(e.linePaid)} U · 全线剩余 ${fmtU(e.lineRemaining)} U`);
+    return reply([`一级 ${tops.length} 个：总额度 ${fmtU(sum("total"))} U · 全线已报销 ${fmtU(sum("linePaid"))} U · 全线剩余 ${fmtU(sum("lineRemaining"))} U`, ...lines].join("\n"));
+  }
+
   const parts = p.args.split(/\s+/).filter(Boolean);
-  if (!isAddr(parts[0])) return reply(`请带上完整地址，例如 /${p.cmd} 0x…（42 位）`);
-  const addr = norm(parts[0]);
+  const ai = parts.findIndex(isAddr);
+  if (ai < 0) return reply(p.cmd === "bz" ? "格式：@机器人 0x地址 名称" : `请带上完整地址，例如 /${p.cmd} 0x…（42 位）`);
+  const addr = norm(parts[ai]);
+  const rest = parts.filter((_, i) => i !== ai);
 
   const data = await ctx.getData();
   if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
   const idx = buildIndex(data);
-  const tags = await loadTags(store);
-  const allPays = new Map();
-  for (const [k, v] of await store.list({ prefix: "pay:" })) allPays.set(k.slice(4), v);
-  const pays = allPays.get(addr) || [];
-  const sum = (list) => Math.round(list.reduce((s, x) => s + (Number(x.amt) || 0), 0) * 100) / 100;
-  let r = assess(idx, addr, tags, { paid: sum(pays) });
+  const tags = await loadAll(store, "tag:");
+  const pays = await loadAll(store, "pay:");
+  const view = () => report(assess(idx, addr, tags, pays), tags, pays, data);
+  const r = assess(idx, addr, tags, pays);
 
-  if (p.cmd === "cha") return reply(report(r, pays, data, allPays));
+  if (p.cmd === "cha") return reply(view());
+
+  if (p.cmd === "bz") {
+    const name = rest.join(" ").slice(0, 40);
+    if (!r.isShareholder || r.isRoot) return reply("未备注。\n" + view());
+    if (!r.tag && !name) return reply(`请在地址后面写名称：@机器人 ${addr} 名称`);
+    if (!r.tag && !r.qualified) return reply("未备注：不合格。\n" + view());
+    if (!r.tag && r.canAddTiers <= 0) return reply("未备注：上级可用额度不够分 1 档。\n" + view());
+    const by = who(msg.from);
+    const old = r.tag;
+    const tiers = (old ? old.tiers : 0) + r.canAddTiers;
+    const h = { at: now, byName: by, from: old ? old.tiers : 0, to: tiers, name: name || (old && old.name) || "" };
+    if (old && !r.canAddTiers && (!name || name === old.name)) return reply("没有变化（没有可升的档）。\n" + view());
+    const tag = { ...(old || { at: now, byName: by }), name: h.name, tiers, history: [...((old && old.history) || []), h] };
+    await store.put("tag:" + addr, tag);
+    tags.set(addr, tag);
+    const what = !old ? `已备注「${h.name}」${tiers} 档` : r.canAddTiers ? `已升档 ${h.from} → ${tiers} 档` : `已改名为「${h.name}」`;
+    return reply(`✅ ${what}\n\n` + view());
+  }
+
+  if (p.cmd === "scbz") {
+    if (!r.tag) return reply("这个地址没有备注。");
+    const e = r.ledger.get(addr);
+    if ((pays.get(addr) || []).length) return reply("已有报销记录，不能删除备注。");
+    if (e.children.length) return reply(`下面还有 ${e.children.length} 个下级备注，不能删除。`);
+    await store.delete("tag:" + addr);
+    tags.delete(addr);
+    return reply(`已删除备注「${r.tag.name || ""}」（原 ${r.tag.tiers} 档）。\n\n` + view());
+  }
 
   if (p.cmd === "bx") {
-    if (!r.isShareholder || r.isRoot || r.effTiers <= 0) return reply("不能录入报销：\n" + report(r, pays, data, allPays));
-    const amtS = parts[1] || "";
+    if (!r.tag) return reply("这个地址还没有备注，不能录入报销。先 @机器人 地址 名称 备注。\n\n" + view());
+    const amtS = rest[0] || "";
     const amt = Number(amtS);
-    if (!/^\d+(\.\d{1,2})?$/.test(amtS) || !(amt > 0)) return reply(`金额不对。格式：/bx 地址 150 12-05 备注`);
-    let date = todayBj(now), rest = parts.slice(2);
-    if (rest.length) { const d = parseDate(rest[0], now); if (d) { date = d; rest = rest.slice(1); } }
-    if (amt > r.remaining + 1e-9) return reply(`超出剩余可用额度：剩余 ${fmtU(r.remaining)} U，本次 ${fmtU(amt)} U，未录入。\n\n` + report(r, pays, data, allPays));
-    const list = [...pays, { date, amt, note: rest.join(" "), at: now, byName: who(msg.from) }];
+    if (!/^\d+(\.\d{1,2})?$/.test(amtS) || !(amt > 0)) return reply("金额不对。格式：/bx 地址 150 12-05 备注");
+    let date = bj(now).slice(0, 10), more = rest.slice(1);
+    if (more.length) { const d = parseDate(more[0], now); if (d) { date = d; more = more.slice(1); } }
+    const avail = r.ledger.get(addr).available;
+    if (amt > avail + 1e-9) return reply(`超出本地址可用额度：可用 ${fmtU(Math.max(0, avail))} U，本次 ${fmtU(amt)} U，未录入。\n\n` + view());
+    const list = [...(pays.get(addr) || []), { date, amt: r2(amt), note: more.join(" "), at: now, byName: who(msg.from) }];
     await store.put("pay:" + addr, list);
-    allPays.set(addr, list);
-    // 第一次报销时锁定这条线和当前档数；之后档数只增不减
-    await store.put("tag:" + addr, { ...(r.tag || { at: now, byName: who(msg.from) }), tiers: r.effTiers });
-    tags.set(addr, { tiers: r.effTiers });
-    r = assess(idx, addr, tags, { paid: sum(list) });
-    return reply(`✅ 已录入：${date} 报销 ${fmtU(amt)} U\n\n` + report(r, list, data, allPays));
+    pays.set(addr, list);
+    return reply(`✅ 已录入：${date} 报销 ${fmtU(amt)} U\n\n` + view());
   }
 
   if (p.cmd === "chehui") {
-    if (!pays.length) return reply(`${short(addr)} 没有报销记录。`);
-    const last = pays[pays.length - 1];
-    const list = pays.slice(0, -1);
-    if (list.length) await store.put("pay:" + addr, list);
-    else { await store.delete("pay:" + addr); await store.delete("tag:" + addr); tags.delete(addr); }
-    r = assess(idx, addr, tags, { paid: sum(list) });
-    return reply(`已撤回：${last.date} 报销 ${fmtU(last.amt)} U\n\n` + report(r, list, data, allPays));
+    const list = pays.get(addr) || [];
+    if (!list.length) return reply("这个地址没有报销记录。");
+    const last = list[list.length - 1];
+    const left = list.slice(0, -1);
+    if (left.length) { await store.put("pay:" + addr, left); pays.set(addr, left); }
+    else { await store.delete("pay:" + addr); pays.delete(addr); }
+    return reply(`已撤回：${last.date} 报销 ${fmtU(last.amt)} U\n\n` + view());
   }
   return null;
 }

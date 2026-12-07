@@ -26,6 +26,16 @@ export class MealStore extends DurableObject {
     }
   }
 
+  async botUsername() {
+    if (this.username) return this.username;
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${this.env.TG_BOT_TOKEN}/getMe`);
+      const j = await r.json();
+      if (j && j.ok) this.username = j.result.username;
+    } catch (e) { console.log("getMe", String(e)); }
+    return this.username || null;
+  }
+
   async send(text, msg) {
     const r = await fetch(`https://api.telegram.org/bot${this.env.TG_BOT_TOKEN}/sendMessage`, {
       method: "POST",
@@ -42,6 +52,7 @@ export class MealStore extends DurableObject {
       store, env: this.env,
       getData: () => this.getData(),
       send: (t, m) => this.send(t, m),
+      botUsername: () => this.botUsername(),
     }).catch((e) => console.log("handle error", e && e.stack || String(e)));
     // 逐条串行：上一条处理完才处理下一条（等待外部请求期间也不会插队）。
     const p = this.queue.then(run);
