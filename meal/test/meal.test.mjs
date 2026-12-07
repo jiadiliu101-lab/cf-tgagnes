@@ -49,7 +49,8 @@ test("查询：合格 / 不合格 / 根地址 / 非股东", async () => {
   await handleUpdate(msg("/cha " + A(2)), ctx);
   assert.match(sent.at(-1), /✅ 合格：2 档/);
   assert.match(sent.at(-1), /去重购买股东：12 个/);
-  assert.match(sent.at(-1), /剩余可用：400 U/);
+  assert.match(sent.at(-1), /考核额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
+  assert.match(sent.at(-1), /剩余可用：2,000 U/);
   await handleUpdate(msg("/cha " + A(41)), ctx);
   assert.match(sent.at(-1), /不合格.*还差 5 个/);
   await handleUpdate(msg("/cha " + A(1)), ctx);
@@ -68,30 +69,30 @@ test("未开通群只能 /qunhao", async () => {
 
 test("录入报销→扣额度→去重→不收回→撤回", async () => {
   const { ctx, sent, m } = makeCtx();
-  await handleUpdate(msg("/bx " + A(4) + " 150 12-05 午餐"), ctx);
-  assert.match(sent.at(-1), /已录入：2026-12-05 报销 150 U/);
-  assert.match(sent.at(-1), /剩余可用：50 U/);
-  assert.match(sent.at(-1), /2026-12-05　150 U　午餐/);
-  await handleUpdate(msg("/bx " + A(4) + " 60"), ctx);
+  await handleUpdate(msg("/bx " + A(4) + " 750 12-05 午餐"), ctx);
+  assert.match(sent.at(-1), /已录入：2026-12-05 报销 750 U/);
+  assert.match(sent.at(-1), /剩余可用：250 U/);
+  assert.match(sent.at(-1), /2026-12-05　750 U　午餐/);
+  await handleUpdate(msg("/bx " + A(4) + " 260"), ctx);
   assert.match(sent.at(-1), /超出剩余可用额度/);
-  await handleUpdate(msg("/bx " + A(4) + " 50"), ctx);
-  assert.match(sent.at(-1), /2026-12-07 报销 50 U/);
+  await handleUpdate(msg("/bx " + A(4) + " 250"), ctx);
+  assert.match(sent.at(-1), /2026-12-07 报销 250 U/);
   // X 去重后 6 个 → 1 档
   await handleUpdate(msg("/cha " + A(2)), ctx);
   assert.match(sent.at(-1), /去重购买股东：6 个/);
   assert.match(sent.at(-1), /✅ 合格：1 档/);
-  assert.match(sent.at(-1), new RegExp("已扣除下级已报销地址 1 个[\\s\\S]*" + A(4) + "\\n  6 个股东 · 已报销 200 U（2026-12-05 150U、2026-12-07 50U）"));
+  assert.match(sent.at(-1), new RegExp("已扣除下级已报销地址 1 个[\\s\\S]*" + A(4) + "\\n  6 个股东 · 已报销 1,000 U（2026-12-05 750U、2026-12-07 250U）"));
   // B 报销后锁定 1 档；之后 B 伞下 C 已占用，B 现在 3 个（不足一档）但额度不收回
   await handleUpdate(msg("/bx " + A(2) + " 100"), ctx);
   assert.equal(m.get("tag:" + A(2)).tiers, 1);
   await handleUpdate(msg("/chehui " + A(4)), ctx);
-  assert.match(sent.at(-1), /已撤回：2026-12-07 报销 50 U/);
+  assert.match(sent.at(-1), /已撤回：2026-12-07 报销 250 U/);
   await handleUpdate(msg("/chehui " + A(4)), ctx);
   assert.equal(m.has("tag:" + A(4)), false);
   await handleUpdate(msg("/cha " + A(2)), ctx);
   assert.match(sent.at(-1), /去重购买股东：12 个/);
   assert.match(sent.at(-1), /✅ 合格：2 档/);
-  assert.match(sent.at(-1), /已报销：100 U　剩余可用：300 U/);
+  assert.match(sent.at(-1), /已报销：100 U　剩余可用：1,900 U/);
 });
 
 test("锁定档数不收回", async () => {

@@ -1,7 +1,7 @@
 // 餐补客服查询机器人：命令处理（不依赖 Cloudflare，方便单元测试）。
 // ctx = { store: {get, put, delete, list}, getData: async () => meal.json, send: async (text, msg) => void, env, now: () => 秒 }
 // 存储：tag:<地址> = {tiers 报销时锁定的档数, at, byName}；pay:<地址> = [{date, amt, note, at, byName}]
-import { assess, buildIndex, isAddr, norm, short, fmtU, bj, PER_TIER, TIER_USABLE } from "./rules.mjs";
+import { assess, buildIndex, isAddr, norm, short, fmtU, bj, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
 
 export const COMMANDS = [
   ["cha", "查询地址：/cha 地址"],
@@ -17,7 +17,7 @@ const HELP = [
   "/bx 地址 金额 日期 备注 — 录入已报销金额，从可用额度里扣（日期如 2026-12-05 或 12-05，不写就是今天）",
   "/chehui 地址 — 录错时撤回该地址最后一笔报销",
   "",
-  `规则：本人购买 1000U 股东；伞下去重购买股东每满 ${PER_TIER} 个 = 1 档，每档可用 ${fmtU(TIER_USABLE)} U（1000U 的 20%）。`,
+  `规则：本人购买 1000U 股东；伞下去重购买股东每满 ${PER_TIER} 个 = 1 档，每档 ${fmtU(TIER_TOTAL)} U 业绩，开放 20% = ${fmtU(TIER_USABLE)} U 可用。`,
   "去重：下级地址已有报销时，它整条伞下不再算给上级。",
 ].join("\n");
 
@@ -69,7 +69,7 @@ function report(r, pays, data, allPays) {
       if (r.cut.length > 20) L.push(`… 另有 ${r.cut.length - 20} 个`);
     }
     if (r.effTiers > r.tiers) L.push(`（报销时已锁定 ${r.lockedTiers} 档，不收回）`);
-    L.push(`考核额度：${r.effTiers} 档 × ${fmtU(TIER_USABLE)} = ${fmtU(r.quota)} U`);
+    L.push(`考核额度：${r.effTiers} 档（${fmtU(r.effTiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(r.quota)} U`);
     L.push(`已报销：${fmtU(r.paid)} U　剩余可用：${fmtU(r.remaining)} U${r.paid > r.quota ? "　⚠️ 已超额 " + fmtU(r.paid - r.quota) + " U" : ""}`);
   }
   if (pays.length) L.push("报销记录：\n" + pays.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n"));

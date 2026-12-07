@@ -2,11 +2,11 @@
 // 规则（第一版，2026-12 用户确认）：
 // - 申请人必须本人购买 1000U 股东。
 // - 净可用股东 = 伞下所有股东 − 已报销的下级社区（含其整个伞下）。往下数遇到就整条截断。
-// - 每满 5 个净可用股东 = 一档；每档总额度 1000U，第一版开放 20%（200U）。只看购买股东，不看认购。
+// - 每满 5 个净可用股东 = 一档；每档 = 5000U 购买业绩，开放 20% = 1000U 可用。只看购买股东，不看认购。
 // - 客服录入过报销的地址视为已占用：它的整条伞下从上级的去重股东里扣掉。
 
 export const PER_TIER = 5;
-export const TIER_TOTAL = 1000;
+export const TIER_TOTAL = PER_TIER * 1000; // 一档的购买股东业绩 5000U
 export const OPEN_RATE = 0.2;
 export const TIER_USABLE = TIER_TOTAL * OPEN_RATE;
 
