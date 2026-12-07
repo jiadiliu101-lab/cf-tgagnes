@@ -1,30 +1,24 @@
-// 餐补客服机器人：命令处理（不依赖 Cloudflare，方便单元测试）。
-// ctx = { store: {get, put, delete, list}, getData: async () => meal.json, send: async (text) => void, env, now: () => 秒 }
-import { assess, assessText, buildIndex, isAddr, norm, short, fmtU, bj, TIER_USABLE } from "./rules.mjs";
+// 餐补客服查询机器人：命令处理（不依赖 Cloudflare，方便单元测试）。
+// ctx = { store: {get, put, delete, list}, getData: async () => meal.json, send: async (text, msg) => void, env, now: () => 秒 }
+// 存储：tag:<地址> = {tiers 报销时锁定的档数, at, byName}；pay:<地址> = [{date, amt, note, at, byName}]
+import { assess, buildIndex, isAddr, norm, short, fmtU, bj, PER_TIER, TIER_USABLE } from "./rules.mjs";
 
 export const COMMANDS = [
   ["cha", "查询地址：/cha 地址"],
-  ["suo", "标记锁定 / 升档：/suo 地址 备注"],
-  ["bx", "报销扣额度：/bx 地址 金额 备注"],
-  ["ye", "额度和报销记录：/ye 地址"],
-  ["chexiao", "撤销标记（无报销时）：/chexiao 地址"],
-  ["jilu", "最近操作记录"],
+  ["bx", "录入已报销：/bx 地址 金额 日期 备注"],
+  ["chehui", "撤回该地址最后一笔报销：/chehui 地址"],
   ["qunhao", "显示本群 ID"],
   ["help", "使用说明"],
 ];
 
 const HELP = [
-  "餐补核验机器人（第一版）",
-  "规则：本人购买 1000U 股东；伞下每满 5 个净可用股东 = 1 档；每档 1000U，现开放 20% = 200U。",
-  "净可用股东 = 伞下股东 − 已标记下级社区（整条截断）。标记后这条线归该地址，上级不能再算。",
+  "餐补查询机器人",
+  "/cha 地址 — 查询是否合格、去重购买股东、额度、已报销记录",
+  "/bx 地址 金额 日期 备注 — 录入已报销金额，从可用额度里扣（日期如 2026-12-05 或 12-05，不写就是今天）",
+  "/chehui 地址 — 录错时撤回该地址最后一笔报销",
   "",
-  "/cha 地址 — 查询能标几档",
-  "/suo 地址 备注 — 标记锁定（伞下增长后再发一次可升档）",
-  "/bx 地址 金额 备注 — 报销，扣剩余额度",
-  "/ye 地址 — 额度和报销记录",
-  "/chexiao 地址 — 撤销标记（已有报销不能撤）",
-  "/jilu — 最近 15 条操作",
-  "/qunhao — 本群 ID",
+  `规则：本人购买 1000U 股东；伞下去重购买股东每满 ${PER_TIER} 个 = 1 档，每档可用 ${fmtU(TIER_USABLE)} U（1000U 的 20%）。`,
+  "去重：下级地址已有报销时，它整条伞下不再算给上级。",
 ].join("\n");
 
 export function parseCommand(text) {
@@ -33,43 +27,61 @@ export function parseCommand(text) {
   return { cmd: m[1].toLowerCase(), args: (m[2] || "").trim() };
 }
 
-function allowedChats(env) {
-  return String((env && env.ALLOWED_CHATS) || "").split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-}
+const allowedChats = (env) => String((env && env.ALLOWED_CHATS) || "").split(/[,\s]+/).filter(Boolean);
+const who = (f) => (f ? [f.first_name, f.last_name].filter(Boolean).join(" ") || f.username || String(f.id) : "—");
+const todayBj = (sec) => bj(sec).slice(0, 10);
 
-function who(from) {
-  if (!from) return "—";
-  const n = [from.first_name, from.last_name].filter(Boolean).join(" ");
-  return (n || from.username || String(from.id)) + (from.username ? ` @${from.username}` : "");
+/** 日期：2026-12-05 / 2026.12.5 / 12-05 / 12/5 / 12月5日 / 12月5号。返回 YYYY-MM-DD 或 null。 */
+export function parseDate(s, nowSec) {
+  const t = String(s || "").trim();
+  let y, mo, d, m;
+  if ((m = t.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})[日号]?$/))) [y, mo, d] = [+m[1], +m[2], +m[3]];
+  else if ((m = t.match(/^(\d{1,2})[-/.月](\d{1,2})[日号]?$/))) { y = +todayBj(nowSec).slice(0, 4); [mo, d] = [+m[1], +m[2]]; }
+  else return null;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const iso = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return new Date(iso + "T00:00:00Z").toISOString().slice(0, 10) === iso ? iso : null;
 }
 
 async function loadTags(store) {
   const m = new Map();
-  const all = await store.list({ prefix: "tag:" });
-  for (const [k, v] of all) m.set(k.slice(4), v);
+  for (const [k, v] of await store.list({ prefix: "tag:" })) m.set(k.slice(4), v);
   return m;
 }
 
-async function paidOf(store, addr) {
-  const list = (await store.get("pay:" + addr)) || [];
-  return { list, sum: Math.round(list.reduce((s, p) => s + (Number(p.amt) || 0), 0) * 100) / 100 };
+function report(r, pays, data, allPays) {
+  const L = ["地址 " + r.addr];
+  if (!r.isShareholder) {
+    L.push("❌ 不合格：本人没有购买 1000U 股东");
+  } else if (r.isRoot) {
+    L.push("❌ 根地址不参与餐补");
+  } else {
+    const ok = r.effTiers > 0;
+    L.push(ok ? `✅ 合格：${r.effTiers} 档` : `❌ 不合格：去重购买股东不足 ${PER_TIER} 个，还差 ${PER_TIER - (r.members.length % PER_TIER)} 个`);
+    L.push(`去重购买股东：${r.members.length} 个（${fmtU(r.members.length * 1000)} U）`);
+    if (r.cut.length) {
+      const n = r.cut.reduce((s, c) => s + c.count, 0);
+      L.push(`已扣除下级已报销地址 ${r.cut.length} 个，共 ${n} 个股东：`);
+      for (const c of r.cut.slice(0, 20)) {
+        const ps = (allPays && allPays.get(c.addr)) || [];
+        L.push(`· ${c.addr}\n  ${c.count} 个股东 · 已报销 ${fmtU(ps.reduce((s, x) => s + (Number(x.amt) || 0), 0))} U（${ps.map((x) => `${x.date} ${fmtU(x.amt)}U`).join("、") || "—"}）`);
+      }
+      if (r.cut.length > 20) L.push(`… 另有 ${r.cut.length - 20} 个`);
+    }
+    if (r.effTiers > r.tiers) L.push(`（报销时已锁定 ${r.lockedTiers} 档，不收回）`);
+    L.push(`考核额度：${r.effTiers} 档 × ${fmtU(TIER_USABLE)} = ${fmtU(r.quota)} U`);
+    L.push(`已报销：${fmtU(r.paid)} U　剩余可用：${fmtU(r.remaining)} U${r.paid > r.quota ? "　⚠️ 已超额 " + fmtU(r.paid - r.quota) + " U" : ""}`);
+  }
+  if (pays.length) L.push("报销记录：\n" + pays.map((p) => `${p.date}　${fmtU(p.amt)} U${p.note ? "　" + p.note : ""}`).join("\n"));
+  else if (r.isShareholder && !r.isRoot) L.push("报销记录：无");
+  if (data && data.generatedAt) L.push("链上数据更新 " + bj(data.generatedAt));
+  return L.join("\n");
 }
 
-async function addLog(store, entry) {
-  const log = (await store.get("log")) || [];
-  log.push(entry);
-  if (log.length > 500) log.splice(0, log.length - 500);
-  await store.put("log", log);
-}
-
-function dataLine(data) {
-  return data && data.generatedAt ? "数据更新 " + bj(data.generatedAt) : "";
-}
-
-/** 处理一条 Telegram update。返回发送的文字（测试用）。 */
+/** 处理一条 Telegram update，返回发送的文字（测试用）。 */
 export async function handleUpdate(update, ctx) {
-  const msg = update && (update.message || update.edited_message);
-  if (!msg || !msg.text || update.edited_message) return null;
+  const msg = update && update.message;
+  if (!msg || !msg.text) return null;
   const p = parseCommand(msg.text);
   if (!p) return null;
   const chatId = String(msg.chat && msg.chat.id);
@@ -83,70 +95,47 @@ export async function handleUpdate(update, ctx) {
   const { store } = ctx;
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);
   const parts = p.args.split(/\s+/).filter(Boolean);
-  const addrArg = parts[0];
-
-  if (p.cmd === "jilu") {
-    const log = (await store.get("log")) || [];
-    if (!log.length) return reply("还没有操作记录。");
-    return reply("最近操作：\n" + log.slice(-15).reverse().map((e) =>
-      `${bj(e.at)} ${e.byName} ${e.act} ${short(e.addr)}${e.text ? " " + e.text : ""}`).join("\n"));
-  }
-
-  if (!isAddr(addrArg)) return reply(`请带上地址，例如 /${p.cmd} 0x1234…（完整 42 位）`);
-  const addr = norm(addrArg);
+  if (!isAddr(parts[0])) return reply(`请带上完整地址，例如 /${p.cmd} 0x…（42 位）`);
+  const addr = norm(parts[0]);
 
   const data = await ctx.getData();
-  if (!data || !data.sh) return reply("数据暂时读取失败，请稍后再试。");
+  if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
   const idx = buildIndex(data);
   const tags = await loadTags(store);
-  const { list: pays, sum: paid } = await paidOf(store, addr);
-  const r = assess(idx, addr, tags, { paid });
-  const view = { cutText: dataLine(data).replace("数据更新 ", "") };
+  const allPays = new Map();
+  for (const [k, v] of await store.list({ prefix: "pay:" })) allPays.set(k.slice(4), v);
+  const pays = allPays.get(addr) || [];
+  const sum = (list) => Math.round(list.reduce((s, x) => s + (Number(x.amt) || 0), 0) * 100) / 100;
+  let r = assess(idx, addr, tags, { paid: sum(pays) });
 
-  if (p.cmd === "cha") return reply(assessText(r, view));
-
-  if (p.cmd === "ye") {
-    if (!r.tag) return reply(`${short(addr)} 未标记，没有额度。`);
-    const L = [`地址 ${addr}`, `额度 ${r.lockedTiers} 档 × ${fmtU(TIER_USABLE)} = ${fmtU(r.quota)} U · 已报销 ${fmtU(paid)} · 剩余 ${fmtU(r.remaining)}`];
-    if (r.tag.history && r.tag.history.length) L.push("标记记录：\n" + r.tag.history.map((h) => `${bj(h.at)} ${h.byName} ${h.from}→${h.to} 档${h.note ? " · " + h.note : ""}`).join("\n"));
-    L.push(pays.length ? "报销记录：\n" + pays.map((x) => `${bj(x.at)} ${fmtU(x.amt)} U · ${x.byName}${x.note ? " · " + x.note : ""}`).join("\n") : "暂无报销。");
-    return reply(L.join("\n"));
-  }
-
-  if (p.cmd === "suo") {
-    if (!r.isShareholder) return reply(assessText(r, view));
-    if (r.isRoot) return reply("根地址不参与餐补，不能标记。");
-    const note = parts.slice(1).join(" ");
-    if (r.canLockTiers <= 0) return reply(assessText(r, view) + "\n\n没有可新增的档，未改动。");
-    const from = r.lockedTiers, to = r.tiers;
-    const h = { at: now, by: msg.from && msg.from.id, byName: who(msg.from), from, to, members: r.members.length, note };
-    const tag = r.tag
-      ? { ...r.tag, tiers: to, members: r.members.length, history: [...(r.tag.history || []), h] }
-      : { tiers: to, members: r.members.length, at: now, by: h.by, byName: h.byName, note, chat: chatId, history: [h] };
-    await store.put("tag:" + addr, tag);
-    await addLog(store, { at: now, byName: h.byName, act: from ? `升档 ${from}→${to}` : `标记 ${to} 档`, addr, text: note });
-    const quota = to * TIER_USABLE;
-    return reply(`✅ 已${from ? "升档" : "标记"} ${addr}\n${from ? `${from} 档 → ` : ""}${to} 档（净可用股东 ${r.members.length} 个）\n额度 ${fmtU(quota)} U · 已报销 ${fmtU(paid)} · 剩余 ${fmtU(Math.max(0, quota - paid))}\n这条线伞下从现在起归该地址，上级不能再算。`);
-  }
-
-  if (p.cmd === "chexiao") {
-    if (!r.tag) return reply(`${short(addr)} 没有标记。`);
-    if (pays.length) return reply(`${short(addr)} 已有 ${pays.length} 笔报销（${fmtU(paid)} U），不能撤销。`);
-    await store.delete("tag:" + addr);
-    await addLog(store, { at: now, byName: who(msg.from), act: `撤销标记（原 ${r.lockedTiers} 档）`, addr, text: parts.slice(1).join(" ") });
-    return reply(`已撤销 ${addr} 的标记（原 ${r.lockedTiers} 档）。`);
-  }
+  if (p.cmd === "cha") return reply(report(r, pays, data, allPays));
 
   if (p.cmd === "bx") {
-    if (!r.tag) return reply(`${short(addr)} 未标记，不能报销。先 /cha 再 /suo。`);
-    const amt = Number(parts[1]);
-    if (!(amt > 0) || !/^\d+(\.\d{1,2})?$/.test(parts[1] || "")) return reply(`金额不对。格式：/bx ${short(addr)} 150 备注`);
-    if (amt > r.remaining + 1e-9) return reply(`超出剩余额度：剩余 ${fmtU(r.remaining)} U，本次 ${fmtU(amt)} U。`);
-    const note = parts.slice(2).join(" ");
-    const rec = { at: now, amt, note, by: msg.from && msg.from.id, byName: who(msg.from), chat: chatId };
-    await store.put("pay:" + addr, [...pays, rec]);
-    await addLog(store, { at: now, byName: rec.byName, act: `报销 ${fmtU(amt)} U`, addr, text: note });
-    return reply(`✅ 已报销 ${fmtU(amt)} U · ${addr}\n额度 ${fmtU(r.quota)} · 已报销 ${fmtU(paid + amt)} · 剩余 ${fmtU(Math.round((r.remaining - amt) * 100) / 100)}`);
+    if (!r.isShareholder || r.isRoot || r.effTiers <= 0) return reply("不能录入报销：\n" + report(r, pays, data, allPays));
+    const amtS = parts[1] || "";
+    const amt = Number(amtS);
+    if (!/^\d+(\.\d{1,2})?$/.test(amtS) || !(amt > 0)) return reply(`金额不对。格式：/bx 地址 150 12-05 备注`);
+    let date = todayBj(now), rest = parts.slice(2);
+    if (rest.length) { const d = parseDate(rest[0], now); if (d) { date = d; rest = rest.slice(1); } }
+    if (amt > r.remaining + 1e-9) return reply(`超出剩余可用额度：剩余 ${fmtU(r.remaining)} U，本次 ${fmtU(amt)} U，未录入。\n\n` + report(r, pays, data, allPays));
+    const list = [...pays, { date, amt, note: rest.join(" "), at: now, byName: who(msg.from) }];
+    await store.put("pay:" + addr, list);
+    allPays.set(addr, list);
+    // 第一次报销时锁定这条线和当前档数；之后档数只增不减
+    await store.put("tag:" + addr, { ...(r.tag || { at: now, byName: who(msg.from) }), tiers: r.effTiers });
+    tags.set(addr, { tiers: r.effTiers });
+    r = assess(idx, addr, tags, { paid: sum(list) });
+    return reply(`✅ 已录入：${date} 报销 ${fmtU(amt)} U\n\n` + report(r, list, data, allPays));
+  }
+
+  if (p.cmd === "chehui") {
+    if (!pays.length) return reply(`${short(addr)} 没有报销记录。`);
+    const last = pays[pays.length - 1];
+    const list = pays.slice(0, -1);
+    if (list.length) await store.put("pay:" + addr, list);
+    else { await store.delete("pay:" + addr); await store.delete("tag:" + addr); tags.delete(addr); }
+    r = assess(idx, addr, tags, { paid: sum(list) });
+    return reply(`已撤回：${last.date} 报销 ${fmtU(last.amt)} U\n\n` + report(r, list, data, allPays));
   }
   return null;
 }
