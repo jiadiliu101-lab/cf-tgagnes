@@ -1,0 +1,23 @@
+# 业绩播报机器人（独立 Worker，不影响主机器人 cf-tgagnes / 餐补机器人）。部署见 .github/workflows/deploy-report.yml。
+name = "tp-report-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-12"
+account_id = "7561b56d30e5676bcb41c4ac059bcd55"
+workers_dev = true
+
+[vars]
+TEAMS_URL = "https://tp-dashboard-aeg.pages.dev/all/bot/teams.json"
+# 主人（只有主人能在群里授权 / 取消播报）
+OWNER_ID = "6911005579"
+
+# 北京 09:00–23:00 每个整点 = UTC 01:00–15:00
+[triggers]
+crons = ["0 1-15 * * *"]
+
+[[durable_objects.bindings]]
+name = "REPORT"
+class_name = "ReportStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReportStore"]

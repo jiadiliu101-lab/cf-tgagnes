@@ -17,6 +17,8 @@ jobs:
           node-version: 22
       - name: 全部测试（admin.test 需要看板本地服务，另见看板仓库的 full-check）
         run: node --test $(ls test/*.test.mjs | grep -v '/admin.test.mjs$')
+      - name: 业绩播报机器人测试
+        run: node --test report/test/report.test.mjs
       - name: 真实数据核对（按时间段查业绩 = 看板日结全站当天总业绩）
         run: node scripts/check-period-live.mjs
       - name: 真实数据核对（余额监控地址的 USDT / BNB）
