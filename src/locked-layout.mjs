@@ -82,6 +82,13 @@ function countSuffix(count, unit = '笔') {
   return present(count) ? `（${fmtInt(count)} ${unit}）` : '';
 }
 
+// 提现率 = 提现 ÷ 业绩（用户 2026-12-08 定；日报模板不能有表情，用【】突出）
+export function rateText(withdraw, usdt) {
+  const w = Number(withdraw), u = Number(usdt);
+  if (!Number.isFinite(w) || !Number.isFinite(u) || u <= 0) return '—';
+  return (Math.round((w / u) * 10000) / 100).toFixed(2) + '%';
+}
+
 function isCompany(seg) {
   return seg?.id === 'company' || seg?.name === '公司账号';
 }
@@ -96,12 +103,14 @@ export function render(model = {}, _opts = {}) {
   parts.push(`- 累计 1000U 入金：${fmtUsdt(t.nodeUsdt)}`);
   parts.push(`- 累计新增注册：${fmtInt(t.cumRegs)}`);
   parts.push(`- 累计提现：${fmtUsdt(t.cumWithdraw)}`);
+  parts.push(`- 【累计提现率】${rateText(t.cumWithdraw, t.cumUsdt)}`);
   parts.push(`- 累计 TP：${fmtTp(t.cumTp)}`);
   parts.push('');
   parts.push('2. 当日增量数据');
   parts.push(`- 当日新增业绩：${fmtUsdt(t.dayUsdt)}（认购 ${fmtUsdt(t.daySubUsdt)} / 入金 ${fmtUsdt(t.dayNodeUsdt)}）`);
   parts.push(`- 当日新增注册：${fmtInt(t.dayRegs)}`);
   parts.push(`- 当日 USDT 已领取：${fmtUsdt(t.dayWithdraw)}${countSuffix(t.dayWithdrawCount)}`);
+  parts.push(`- 【当日提现率】${rateText(t.dayWithdraw, t.dayUsdt)}`);
   parts.push(`- 当日 TP 已领取：${fmtTp(t.dayTp)}${countSuffix(t.dayTpCount)}`);
   const usdtDelta = present(t.pendingUsdtDelta) ? t.pendingUsdtDelta : 0;
   const tpDelta = present(t.pendingTpDelta) ? t.pendingTpDelta : 0;
@@ -122,6 +131,7 @@ export function render(model = {}, _opts = {}) {
       parts.push(`- 团队当日新增业绩：${fmtUsdt(m.dayUsdt)}`);
       parts.push(`- 独立注册：${fmtInt(m.dayRegs)}`);
       parts.push(`- 当日提现：${fmtUsdt(m.dayWithdraw)}`);
+      parts.push(`- 【提现率】当日 ${rateText(m.dayWithdraw, m.dayUsdt)} · 累计 ${rateText(m.cumWithdraw, m.cumUsdt)}`);
       parts.push(`- 当日 TP 已领取：${fmtTp(m.dayTp)}`);
       parts.push(`- 待领取变动：${pendingChangeText(m.pendingUsdtDelta, m.pendingTpDelta)}`);
     }
