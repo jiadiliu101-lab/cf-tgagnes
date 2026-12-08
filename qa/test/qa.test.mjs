@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
 import { parseQaIntent, keywordIntent, understand, formatAnswer, sumRange, answerDashQuestion } from "../src/dash-qa.js";
-import { handleUpdate, HELP, NOT_UNDERSTOOD } from "../src/bot.mjs";
+import { handleUpdate, HELP, CHAT_FAILED, CHAT_SYSTEM, stripMd, splitText } from "../src/bot.mjs";
 
 // 看板 2026-12-09 03:00（北京）真实数据生成的 qa-stats（看板 lib/qa-stats.mjs）
 const S = JSON.parse(fs.readFileSync(new URL("./fixtures/qa-stats-2026-12-09.json", import.meta.url)));
@@ -91,10 +91,48 @@ test("机器人：只回主人私聊；群里、别人私聊不回；地址指�
   assert.equal(sent.pop()[1], HELP);
   assert.equal(await handleUpdate(dm(6911005579, "0x" + "a".repeat(40)), env, deps), "addr");
   assert.match(sent.pop()[1], /@TT996_bot/);
-  deps.answer = async () => null;
-  assert.equal(await handleUpdate(dm(6911005579, "你好"), env, deps), "not-understood");
-  assert.equal(sent.pop()[1], NOT_UNDERSTOOD);
-  assert.equal(await handleUpdate(dm(6911005579, "x"), {}, deps), "dm:not-owner"); // 没配 OWNER_ID 谁都不回
+});
+
+test("机器人：其他任何问题交给 Gemini 直接回答；回复某条消息时带上那条；失败有提示", async () => {
+  const env = { OWNER_ID: "6911005579" };
+  const sent = []; const calls = [];
+  const deps = {
+    send: async (c, t) => { sent.push(t); }, typing: async () => {},
+    answer: async () => null,
+    chat: async (e, o) => { calls.push(o); return { text: "## 标题\n- 第一点\n**重点**" }; },
+  };
+  const dm = (text, extra = {}) => ({ message: { chat: { id: 6911005579, type: "private" }, from: { id: 6911005579 }, text, ...extra } });
+  assert.equal(await handleUpdate(dm("帮我写一首关于秋天的诗"), env, deps), "chat");
+  assert.equal(sent.pop(), "标题\n· 第一点\n重点"); // 去掉 Markdown
+  assert.equal(calls[0].system, CHAT_SYSTEM);
+  assert.deepEqual(calls[0].history, []);
+  // 对机器人的回复点「回复」→ 带上那条
+  await handleUpdate(dm("再短一点", { reply_to_message: { from: { id: 1, is_bot: true }, text: "上一首诗" } }), env, deps);
+  assert.deepEqual(calls[1].history, [{ role: "model", text: "上一首诗" }]);
+  // 地址 + 问题：不拦，交给回答
+  assert.equal(await handleUpdate(dm("0x" + "a".repeat(40) + " 这是什么链的地址格式"), env, deps), "chat");
+  // Gemini 失败
+  deps.chat = async () => ({ error: { status: 429 } });
+  assert.equal(await handleUpdate(dm("你好"), env, deps), "chat-failed");
+  assert.equal(sent.pop(), CHAT_FAILED);
+  // 看板数字问题仍走看板问答，不调用聊天
+  deps.answer = async () => "ANSWER"; const n = calls.length;
+  assert.equal(await handleUpdate(dm("新合约卖出多少TP"), env, deps), "answered");
+  assert.equal(calls.length, n);
+  assert.match(CHAT_SYSTEM, /不要编造/);
+});
+
+test("长回答分段、单段不超过 3900 字", () => {
+  const parts = splitText(("一".repeat(100) + "\n").repeat(100));
+  assert.ok(parts.length >= 3);
+  assert.ok(parts.every((p) => p.length <= 3900));
+  assert.equal(stripMd("**a** `b`"), "a b");
+});
+
+test("机器人：没配 OWNER_ID 谁都不回", async () => {
+  const deps = { send: async () => {}, answer: async () => "x" };
+  const dm = (text) => ({ message: { chat: { id: 6911005579, type: "private" }, from: { id: 6911005579 }, text } });
+  assert.equal(await handleUpdate(dm("x"), {}, deps), "dm:not-owner");
 });
 
 test("Worker：webhook 密钥不对返回 401", async () => {
