@@ -1,0 +1,50 @@
+# 部署业绩播报机器人 tp-report-bot（独立 Worker，不动主机器人 cf-tgagnes）。
+# 触发：main 上 report/ 有改动时自动部署；也可在 Actions 页面手动运行。
+# 机器人 Token 来自仓库密钥 REPORT_TG_BOT_TOKEN，只写进 Worker 密钥，不打印。
+name: Deploy tp-report-bot
+on:
+  push:
+    branches: [main]
+    paths: ["report/**", ".github/workflows/deploy-report.yml"]
+  workflow_dispatch:
+concurrency:
+  group: deploy-report
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: report
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+      BOT_TOKEN: ${{ secrets.REPORT_TG_BOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 单元测试
+        run: node --test test/report.test.mjs
+      - name: 检查机器人 Token
+        run: test -n "$BOT_TOKEN" || { echo "缺少仓库密钥 REPORT_TG_BOT_TOKEN"; exit 1; }
+      - name: 部署
+        run: npx --yes wrangler@4 deploy
+      - name: 写入 Worker 密钥
+        run: |
+          printf %s "$BOT_TOKEN" | npx --yes wrangler@4 secret put TG_BOT_TOKEN
+          printf %s "$BOT_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
+      - name: 设置 Webhook 和命令菜单
+        run: |
+          SECRET=$(printf %s "$BOT_TOKEN" | sha256sum | cut -c1-48)
+          URL="https://tp-report-bot.jiadiliu101.workers.dev/tg"
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${URL}" --data-urlencode "secret_token=${SECRET}" \
+            --data-urlencode 'allowed_updates=["message"]' --data-urlencode "drop_pending_updates=true" | jq -c '{ok,description}'
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/setMyCommands" -H 'content-type: application/json' \
+            -d "$(node -e 'import("./src/bot.mjs").then(m=>console.log(JSON.stringify({commands:m.COMMANDS.map(([command,description])=>({command,description}))})))')" | jq -c '{ok,description}'
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo" | jq -c '.result | {url,pending_update_count,last_error_message}'

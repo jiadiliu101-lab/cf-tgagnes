@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleUpdate, parseCommand, renderTeam, broadcastAll, checkTeams, BATCH, STALE_MS } from "../src/bot.mjs";
+
+const OWNER = 6911005579, GID = -1001234, NOW = Date.UTC(2026, 11, 9, 2, 0);
+const D6 = "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c";
+const BA = "0xba848dad87c6aedd82ed8255ac940f66e093194f";
+const NONOTE = "0x" + "9".repeat(40);
+const teams = (over = {}) => ({ generatedAt: Math.floor(NOW / 1000) - 600, todayDate: "2026-12-09", notesOk: true, fields: ["total", "today", "claimed", "soldTp"],
+  teams: { [D6]: [144610, 4710, 19958.35, 5966.4947], [BA]: [43260, 1100, 9576.77, 5037.6501] }, ...over });
+
+function mk(data = teams()) {
+  const m = new Map(), sent = [];
+  const store = {
+    get: async (k) => structuredClone(m.get(k)), put: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => m.delete(k),
+    list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).sort().map(([k, v]) => [k, structuredClone(v)])),
+  };
+  return { m, sent, ctx: { store, env: { OWNER_ID: String(OWNER) }, getTeams: async () => data, send: async (c, t) => { sent.push({ c, t }); return true; }, now: () => NOW, botUsername: async () => "tp_report_bot" } };
+}
+const gmsg = (text, from = OWNER, chat = GID) => ({ message: { message_id: 7, text, from: { id: from }, chat: { id: chat, type: "supergroup" } } });
+
+test("命令：中文和拼音都认；@别的机器人不认", () => {
+  assert.deepEqual(parseCommand("/播报 0xabc", "tp_report_bot"), { cmd: "bobao", args: "0xabc" });
+  assert.deepEqual(parseCommand("/bobao@tp_report_bot 0xabc", "tp_report_bot"), { cmd: "bobao", args: "0xabc" });
+  assert.equal(parseCommand("/bobao@other_bot 0xabc", "tp_report_bot"), null);
+  assert.equal(parseCommand("/取消播报 x").cmd, "quxiao");
+  assert.equal(parseCommand("/播报列表").cmd, "liebiao");
+  assert.equal(parseCommand("/播报测试").cmd, "ceshi");
+  assert.equal(parseCommand("播报 0xabc"), null);
+  assert.equal(parseCommand("/cha 0xabc"), null);
+});
+
+test("播报格式和用户模板一致", () => {
+  assert.equal(renderTeam(D6, [144610, 4710, 19958.35, 5966.4947]),
+    "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c\n总业绩（个人+伞下）144,610 U\n\n今日新增 4,710 U\n\n伞下已领 19,958.35 U\n\n团队卖出 TP 5,966.49");
+});
+
+test("只有主人能授权；没备注的地址不能加；重复不重复加", async () => {
+  const { m, sent, ctx } = mk();
+  assert.equal(await handleUpdate(gmsg("/播报 " + D6, 123), ctx), "not-owner");
+  assert.equal(sent.length, 0);
+  assert.equal(m.size, 0);
+  await handleUpdate(gmsg(`/播报 ${D6.toUpperCase().replace("0X", "0x")} ${NONOTE}`), ctx);
+  assert.deepEqual(m.get("subs:" + GID), [D6]);
+  assert.match(sent.at(-1).t, /已加入播报/);
+  assert.match(sent.at(-1).t, /没有这个地址的备注/);
+  await handleUpdate(gmsg("/bobao " + D6 + " " + BA), ctx);
+  assert.deepEqual(m.get("subs:" + GID), [D6, BA]);
+  assert.match(sent.at(-1).t, /已经在播报/);
+  await handleUpdate(gmsg("/播报列表"), ctx);
+  assert.match(sent.at(-1).t, /2 个地址/);
+  await handleUpdate(gmsg("/取消播报 " + D6), ctx);
+  assert.deepEqual(m.get("subs:" + GID), [BA]);
+  await handleUpdate(gmsg("/取消播报 " + BA), ctx);
+  assert.equal(m.has("subs:" + GID), false);
+});
+
+test("私聊只回说明；不是命令的消息不理", async () => {
+  const { sent, ctx } = mk();
+  const dm = { message: { message_id: 1, text: "/播报 " + D6, from: { id: OWNER }, chat: { id: OWNER, type: "private" } } };
+  assert.equal(await handleUpdate(dm, ctx), "dm");
+  assert.equal(await handleUpdate(gmsg("今天怎么样"), ctx), "ignore");
+  assert.equal(sent.length, 1);
+});
+
+test("整点播报：每个地址一条；数据旧了 / 没读到备注就不发", async () => {
+  const { sent, ctx } = mk();
+  await handleUpdate(gmsg(`/播报 ${D6} ${BA}`), ctx);
+  sent.length = 0;
+  const r = await broadcastAll(ctx);
+  assert.deepEqual(r, { sent: 2, skipped: 0, next: null });
+  assert.equal(sent[0].t.split("\n")[0], D6);
+  assert.equal(sent[1].t.split("\n")[0], BA);
+  assert.equal(sent[0].c, String(GID));
+  sent.length = 0;
+  const old = await broadcastAll(ctx, 0, teams({ generatedAt: Math.floor((NOW - STALE_MS - 1000) / 1000) }));
+  assert.equal(old.sent, 0); assert.match(old.why, /45 分钟/);
+  const noNotes = await broadcastAll(ctx, 0, teams({ notesOk: false }));
+  assert.equal(noNotes.sent, 0); assert.match(noNotes.why, /备注/);
+  assert.equal(sent.length, 0);
+  // 备注被删：跳过，不取消
+  const gone = await broadcastAll(ctx, 0, teams({ teams: { [BA]: [1, 2, 3, 4] } }));
+  assert.deepEqual(gone, { sent: 1, skipped: 1, next: null });
+});
+
+test("条数多时分批（每批最多 BATCH 条）", async () => {
+  const many = {};
+  const addrs = Array.from({ length: 30 }, (_, i) => "0x" + String(i + 1).padStart(40, "0"));
+  for (const a of addrs) many[a] = [1, 0, 0, 0];
+  const { m, sent, ctx } = mk(teams({ teams: many }));
+  m.set("subs:-1", addrs); m.set("subs:-2", addrs);
+  const r1 = await broadcastAll(ctx);
+  assert.equal(r1.sent, BATCH); assert.equal(r1.next, BATCH);
+  const r2 = await broadcastAll(ctx, r1.next);
+  assert.equal(r2.sent, 60 - BATCH); assert.equal(r2.next, null);
+  assert.equal(sent.length, 60);
+});
+
+test("播报测试：马上发本群", async () => {
+  const { sent, ctx } = mk();
+  await handleUpdate(gmsg("/播报 " + D6), ctx);
+  sent.length = 0;
+  assert.equal(await handleUpdate(gmsg("/播报测试"), ctx), "test");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].t, /团队卖出 TP 5,966.49/);
+});
+
+test("checkTeams：秒和毫秒时间戳都认", () => {
+  assert.equal(checkTeams(teams({ generatedAt: NOW - 1000 }), NOW).ok, true);
+  assert.equal(checkTeams(null, NOW).ok, false);
+});
