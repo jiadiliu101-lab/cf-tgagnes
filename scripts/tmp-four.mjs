@@ -1,17 +1,9 @@
+import { computeTeamReport } from "/tmp/dash/lib/team-report.mjs";
+import { LEVEL1 } from "../meal/src/level1.mjs";
 const B = "https://tp-dashboard-aeg.pages.dev/all/";
-const get = async f => { const r = await fetch(B + f); if (!r.ok) throw new Error(f + " " + r.status); return r.json(); };
-const rowsJ = await get("rows.json"); const txJ = await get("tx.json");
-const rows = Array.isArray(rowsJ) ? rowsJ : (rowsJ.rows || []);
-const tx = Array.isArray(txJ) ? txJ : (txJ.tx || []);
-console.log("INFO rows", rows.length, "tx", tx.length, "keys", Object.keys(rowsJ).slice(0,5).join(","), Object.keys(txJ).slice(0,5).join(","));
-const ref = new Map(rows.map(r => [String(r.address).toLowerCase(), r.referrer ? String(r.referrer).toLowerCase() : null]));
-const T = { "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c": ["0xfb1a702b091e6f6e32ce0ce11e27e259f513c9c6"], "0xba848dad87c6aedd82ed8255ac940f66e093194f": [], "0x98143880c18e4a164afcbd1c84a8207ee1c8a33f": [], "0xea19ffc08d2088cc6e34e9ce2c6fadb2a9ae1275": [] };
-const inScope = (s, t, cut) => { let a = s, n = 0; while (a && n++ < 100000) { if (cut.includes(a)) return false; if (a === t) return true; a = ref.get(a); } return false; };
-const trades = tx.filter(x => x.type === "buy_order_trade");
-const bj = t => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 10);
-console.log("INFO trades", trades.length, "last", trades.length ? bj(Math.max(...trades.map(x => x.time))) : "");
-for (const [t, cut] of Object.entries(T)) {
-  let tp = 0, u = 0, n = 0, tp08 = 0, tpSelf = 0;
-  for (const x of trades) { const s = String(x.seller || "").toLowerCase(); if (!inScope(s, t, cut)) continue; tp += +x.amount || 0; u += +x.usdtAmount || 0; n++; if (bj(x.time) === "2026-12-08") tp08 += +x.amount || 0; if (s === t) tpSelf += +x.amount || 0; }
-  console.log("ROW", JSON.stringify({ t, tp: +tp.toFixed(4), u: +u.toFixed(2), n, tp08: +tp08.toFixed(4), tpSelf: +tpSelf.toFixed(4) }));
-}
+const get = async f => (await fetch(B + f)).json();
+const [rowsJ, txJ, sum] = await Promise.all([get("rows.json"), get("tx.json"), get("summary.json")]);
+const notes = Object.fromEntries(LEVEL1.map(a => [a, { note: "一级" }]));
+const r = computeTeamReport({ rows: rowsJ.rows, children: rowsJ.children, tx: txJ.tx, todayStart: sum.todayBeijing.start, cutTime: sum.dataCutTime, notes });
+console.log("INFO today", sum.todayBeijing.date, "teams", Object.keys(r.teams).length);
+for (const a of ["0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c", "0xfb1a702b091e6f6e32ce0ce11e27e259f513c9c6", "0x67da98ba1cf366375a2613a656c89c6d466fc1d9"]) console.log("ROW", a.slice(0, 8), JSON.stringify(r.teams[a]));

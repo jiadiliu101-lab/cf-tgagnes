@@ -1,4 +1,4 @@
-name: tmp read four
+name: tmp check team report
 on:
   push:
     branches: [tmp/meal-health]
@@ -8,6 +8,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: jiadiliu101-lab/TP_dashboard, ref: feat/team-report, path: dash }
+      - run: mv dash /tmp/dash && cd /tmp/dash && npm ci --silent
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node scripts/tmp-four.mjs
