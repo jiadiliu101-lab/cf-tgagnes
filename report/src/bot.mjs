@@ -7,17 +7,20 @@ export const COMMANDS = [
   ["bobao", "加入播报：/bobao 地址（可多个）"],
   ["quxiao", "取消播报：/quxiao 地址"],
   ["liebiao", "本群在播报的地址"],
-  ["ceshi", "马上发一次本群播报"],
+  ["ceshi", "马上发一次：/ceshi（全部）或 /ceshi 地址"],
+  ["beizhu", "群内备注：/beizhu 地址 名称（不写名称 = 删除）"],
   ["help", "使用说明"],
 ];
-const ALIAS = { "播报": "bobao", "取消播报": "quxiao", "播报列表": "liebiao", "播报测试": "ceshi", "帮助": "help", start: "help" };
+const ALIAS = { "播报": "bobao", "取消播报": "quxiao", "播报列表": "liebiao", "播报测试": "ceshi", "发送": "ceshi", "查": "ceshi", "备注": "beizhu", "帮助": "help", start: "help" };
 
 export const HELP = [
   "业绩播报机器人（只有主人能操作）",
   "/播报 地址 — 加入本群播报（或 /bobao，可一次写多个地址）",
   "/取消播报 地址 — 取消（或 /quxiao）",
   "/播报列表 — 本群在播报的地址（或 /liebiao）",
-  "/播报测试 — 马上发一次（或 /ceshi）",
+  "/发送 — 马上发一次本群全部（或 /播报测试、/ceshi）",
+  "/发送 地址 — 马上发这几个地址（可多个，不用先加入播报）",
+  "/备注 地址 名称 — 本群显示的名称（只在本群用，和看板备注无关）；/备注 地址 不写名称 = 删除",
   "",
   "北京 09:00–23:00 每个整点，每个地址发一条：总业绩、今日新增、伞下已领、团队卖出 TP（按备注去重，和看板一致）。",
 ].join("\n");
@@ -39,9 +42,10 @@ export function parseCommand(text, botUsername) {
 
 const fmt = (n, d = 2) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: d });
 
-/** 一条播报（和用户给的模板一致）。v = [total, today, claimed, soldTp] */
-export function renderTeam(addr, v) {
+/** 一条播报（和用户给的模板一致）。v = [total, today, claimed, soldTp]；label = 本群备注（有就放第一行） */
+export function renderTeam(addr, v, label) {
   return [
+    ...(label ? [label] : []),
     addr,
     `总业绩（个人+伞下）${fmt(v[0])} U`,
     "",
@@ -54,6 +58,9 @@ export function renderTeam(addr, v) {
 }
 
 const subsKey = (chatId) => "subs:" + chatId;
+const labelKey = (chatId) => "label:" + chatId;
+async function getLabels(store, chatId) { return (await store.get(labelKey(chatId))) || {}; }
+const MAX_LABEL = 30;
 async function getSubs(store, chatId) { return (await store.get(subsKey(chatId))) || []; }
 async function setSubs(store, chatId, list) {
   if (list.length) await store.put(subsKey(chatId), list); else await store.delete(subsKey(chatId));
@@ -86,7 +93,8 @@ export async function handleUpdate(update, ctx) {
 
   if (p.cmd === "liebiao") {
     const list = await getSubs(ctx.store, chatId);
-    await reply(list.length ? `本群播报 ${list.length} 个地址（北京 09:00–23:00 每个整点）：\n` + list.join("\n") : "本群还没有播报的地址。发 /播报 地址 加入。");
+    const lb = await getLabels(ctx.store, chatId);
+    await reply(list.length ? `本群播报 ${list.length} 个地址（北京 09:00–23:00 每个整点）：\n` + list.map((a) => lb[a] ? `${lb[a]}  ${a}` : a).join("\n") : "本群还没有播报的地址。发 /播报 地址 加入。");
     return "list";
   }
 
@@ -122,7 +130,31 @@ export async function handleUpdate(update, ctx) {
     return "add";
   }
 
+  if (p.cmd === "beizhu") {
+    const m = p.args.match(/^(0x[0-9a-fA-F]{40})\s*([\s\S]*)$/);
+    if (!m) { await reply("格式：/备注 0x地址 名称（不写名称 = 删除本群备注）"); return "usage"; }
+    const a = m[1].toLowerCase();
+    const name = m[2].replace(/\s+/g, " ").trim().slice(0, MAX_LABEL);
+    const lb = await getLabels(ctx.store, chatId);
+    if (name) lb[a] = name; else delete lb[a];
+    if (Object.keys(lb).length) await ctx.store.put(labelKey(chatId), lb); else await ctx.store.delete(labelKey(chatId));
+    await reply(name ? `本群备注已保存：${name}\n${a}` : `已删除本群备注：\n${a}`);
+    return name ? "label" : "unlabel";
+  }
+
   if (p.cmd === "ceshi") {
+    const only = [...new Set((p.args.match(ADDR_RE) || []).map((a) => a.toLowerCase()))];
+    if (only.length) {
+      const chk = checkTeams(await ctx.getTeams(), ctx.now());
+      if (!chk.ok) { await reply("现在发不了：" + chk.why); return "test"; }
+      const lb = await getLabels(ctx.store, chatId);
+      const miss = [];
+      for (const a of only.slice(0, 20)) {
+        if (chk.teams[a]) await ctx.send(chatId, renderTeam(a, chk.teams[a], lb[a])); else miss.push(a);
+      }
+      if (miss.length) await reply("看板没有这个地址的备注，查不到：\n" + miss.join("\n"));
+      return "send";
+    }
     const r = await broadcastChat(ctx, chatId);
     if (!r.sent && r.why) await reply("现在发不了：" + r.why);
     return "test";
@@ -137,10 +169,11 @@ export async function broadcastChat(ctx, chatId, data) {
   const chk = checkTeams(data || await ctx.getTeams(), ctx.now());
   if (!chk.ok) return { sent: 0, why: chk.why };
   let sent = 0, skipped = 0;
+  const lb = await getLabels(ctx.store, chatId);
   for (const a of list) {
     const v = chk.teams[a];
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
-    const ok = await ctx.send(chatId, renderTeam(a, v));
+    const ok = await ctx.send(chatId, renderTeam(a, v, lb[a]));
     if (ok !== false) sent++;
   }
   return { sent, skipped };
@@ -153,6 +186,7 @@ export async function broadcastAll(ctx, from = 0, data) {
   const all = await ctx.store.list({ prefix: "subs:" });
   const jobs = [];
   for (const [k, v] of all) for (const a of v || []) jobs.push([k.slice(5), a]);
+  const labels = new Map();
   if (!jobs.length) return { sent: 0, skipped: 0, next: null };
   const chk = checkTeams(data || await ctx.getTeams(), ctx.now());
   if (!chk.ok) return { sent: 0, skipped: 0, next: null, why: chk.why };
@@ -161,7 +195,8 @@ export async function broadcastAll(ctx, from = 0, data) {
     const [chatId, a] = jobs[i];
     const v = chk.teams[a];
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
-    if ((await ctx.send(chatId, renderTeam(a, v))) !== false) sent++;
+    if (!labels.has(chatId)) labels.set(chatId, await getLabels(ctx.store, chatId));
+    if ((await ctx.send(chatId, renderTeam(a, v, labels.get(chatId)[a]))) !== false) sent++;
   }
   return { sent, skipped, next: i < jobs.length ? i : null };
 }

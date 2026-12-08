@@ -109,3 +109,34 @@ test("checkTeams：秒和毫秒时间戳都认", () => {
   assert.equal(checkTeams(teams({ generatedAt: NOW - 1000 }), NOW).ok, true);
   assert.equal(checkTeams(null, NOW).ok, false);
 });
+
+test("群内备注：显示在第一行，只在本群；不写名称 = 删除", async () => {
+  const { m, sent, ctx } = mk();
+  await handleUpdate(gmsg("/播报 " + D6), ctx);
+  assert.equal(await handleUpdate(gmsg("/备注 " + D6 + "  薛总  团队 "), ctx), "label");
+  assert.deepEqual(m.get("label:" + GID), { [D6]: "薛总 团队" });
+  assert.equal(await handleUpdate(gmsg("/备注 " + D6, 123), ctx), "not-owner");
+  sent.length = 0;
+  await broadcastAll(ctx);
+  assert.equal(sent[0].t.split("\n")[0], "薛总 团队");
+  assert.equal(sent[0].t.split("\n")[1], D6);
+  await handleUpdate(gmsg("/播报列表"), ctx);
+  assert.match(sent.at(-1).t, /薛总 团队  0xd6eb/);
+  // 别的群没有这个备注
+  await handleUpdate(gmsg("/播报 " + D6, OWNER, -999), ctx);
+  sent.length = 0;
+  await handleUpdate(gmsg("/播报测试", OWNER, -999), ctx);
+  assert.equal(sent[0].t.split("\n")[0], D6);
+  assert.equal(await handleUpdate(gmsg("/beizhu " + D6), ctx), "unlabel");
+  assert.equal(m.has("label:" + GID), false);
+});
+
+test("手动发送指定地址：不用先加入播报；没备注的提示", async () => {
+  const { m, sent, ctx } = mk();
+  assert.equal(await handleUpdate(gmsg(`/发送 ${BA} ${NONOTE}`), ctx), "send");
+  assert.equal(m.has("subs:" + GID), false);
+  assert.equal(sent[0].t.split("\n")[0], BA);
+  assert.match(sent[1].t, /查不到/);
+  assert.equal(parseCommand("/查 0xabc").cmd, "ceshi");
+  assert.equal(await handleUpdate(gmsg("/发送 " + BA, 555), ctx), "not-owner");
+});
