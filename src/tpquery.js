@@ -141,6 +141,7 @@ export const AGNES_DM_HELP =
   "/unbind  解绑一个根地址\n" +
   "/groups  已绑定的群\n" +
   "/find  查地址（直接发 0x 地址也行）\n" +
+  "看板数据问答：直接用中文问，例如「新合约今天卖出多少 TP」「昨天认购多少」「最近 7 天已领 U」（Gemini 理解问题，数字取自看板）\n" +
   "/设置  查看 / 修改 AI 问答开关、群里回复话术、限流（也可以直接说，例如「把不在范围的回复改成……」，回「确认」生效、「撤销」恢复）\n" +
   "/kb  知识库（AI 只按你提供的资料自动答疑，没把握就走「反馈中」转给你）；/faq 看 AI 已答记录\n" +
   "群里成员 @本机器人 或回复机器人消息提出的非地址问题，我会先按知识库回答；答不上再回复「此问题我只能反馈中，抱歉请稍等！」（按对方语言）并转到这里。对转发的那条消息点「回复」写答案，我会发回群里（自动翻译成对方语言）。也可用 /r 编号 内容。\n" +
@@ -985,6 +986,13 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
         await deps.tg("sendMessage", { chat_id: chatId, text: out, disable_web_page_preview: true });
       }
       return "dm:owner-query";
+    }
+    // 看板数据问答（只对主人私聊）：Gemini 理解问题，数字由代码从看板 all/bot/qa-stats.json 取（src/dash-qa.js，由 index.js 注入）
+    if (text && !text.startsWith("/") && typeof rawDeps.dashQa === "function") {
+      await rawDeps.tg("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+      const ans = await rawDeps.dashQa(text).catch(() => null);
+      await say(ans || rawDeps.dashQaHint || AGNES_DM_HELP);
+      return ans ? "dm:dash-qa" : "dm:dash-qa-hint";
     }
     await deps.tg("sendMessage", { chat_id: chatId, text: AGNES_DM_HELP });
     return "dm:owner-help";

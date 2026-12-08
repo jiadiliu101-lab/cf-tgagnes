@@ -16,6 +16,7 @@ import { runBalWatch, readBalances } from "./bal-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
+import { answerDashQuestion, DASH_QA_HINT } from "./dash-qa.js";
 import {
   parseDebateArgs,
   mentionText,
@@ -923,6 +924,8 @@ async function handleUpdate(update, env, origin) {
       tg: (method, payload) => tg(env, method, payload),
       store: (path, body) => storeCall(env, path, body),
       llm: (system, user) => csLlm(env, system, user),
+      dashQa: (text) => answerDashQuestion(env, text),
+      dashQaHint: DASH_QA_HINT,
     });
     safeLog("agnes tpq", r);
   } catch (err) {
