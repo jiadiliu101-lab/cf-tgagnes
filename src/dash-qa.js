@@ -1,4 +1,4 @@
-// 看板数据问答（只在 Agnes @TT996_bot 主人私聊里用）：
+// 看板数据问答（只在 Gemini 机器人 @Gm077bot 的主人私聊里用；答不了的照旧交给正常聊天）：
 //   Gemini 只负责「理解问题」：问的是哪几项数字、哪个合约（新 / 旧 / 合计）、哪几天（北京时间）；
 //   数字一律由代码从看板 all/bot/qa-stats.json（看板 lib/qa-stats.mjs 每次刷新生成，按北京日、按合约汇总）取，回答是固定格式的中文。
 //   Gemini 不可用时用关键词兜底；时间先用代码解析（和 AI 业绩问答同一套 parseDates），认不出才用 Gemini 给的日期。
@@ -38,7 +38,7 @@ export function dashQaSystem(today) {
   return [
     "你是 TP 看板数据问答的问题理解器。只输出一行 JSON，不要任何别的文字。",
     "今天是北京时间 " + today + "。",
-    "kind：\"data\" = 问看板上的统计数字；\"other\" = 别的（闲聊、项目规则、某个具体 0x 地址等）。",
+    "kind：\"data\" = 问看板上的全站统计数字（下面这些指标）；\"other\" = 别的（闲聊、项目规则、某个具体地址或某个人/备注名/团队、排行榜、修改日报或网站等）。",
     "metrics：从下面选一个或多个 key（数组）：",
     ...Object.entries(METRICS).map(([k, m]) => "- " + k + "：" + m.name),
     "- overview：整体概况 / 数据汇总",
@@ -68,6 +68,7 @@ export function parseQaIntent(raw) {
 /** 关键词兜底（Gemini 不可用 / 没给出指标时）。认不出返回 null。 */
 export function keywordIntent(text) {
   const t = String(text || "");
+  if (/(排行|排名|前\s*\d+\s*名|是谁|哪个人|哪些人|团队|伞下|大区|小区|改|修改|设置|日报|备注)/.test(t)) return null; // 表里没有的，交回聊天
   let metrics = Object.entries(METRICS).filter(([, m]) => m.kw.test(t)).map(([k]) => k);
   if (metrics.includes("buyOpen")) metrics = metrics.filter((k) => k !== "buyMade");
   if (metrics.includes("buyCancel")) metrics = metrics.filter((k) => k !== "sold");
@@ -212,14 +213,12 @@ export function formatAnswer(stats, it) {
   return lines.join("\n");
 }
 
-export const DASH_QA_HINT =
-  "可以直接问看板数据，例如：\n" +
-  "· 新合约今天卖出多少 TP\n" +
-  "· 昨天认购和购买股东各多少\n" +
-  "· 最近 7 天已领 U\n" +
-  "· 现在还有多少求购单没成交\n" +
-  "· 12月5日 数据概况\n" +
-  "查某个地址直接发 0x 地址。发 /help 看全部命令。";
+// 消息里有这些词才走看板问答，其余照旧正常聊天（不多调用一次 Gemini）
+const DATA_HINT = /(TP|业绩|入金|认购|公募|股东|1000\s*U|节点|注册|绑定|人数|已领|领取|提现|到账|奖励|卖出|出售|卖了|成交|挂单|求购|撤单|基金会|待领取|新合约|旧合约|看板|概况|汇总|总览|数据)/i;
+export function looksLikeData(text) {
+  const t = String(text || "").trim();
+  return !!t && !t.startsWith("/") && !/0x[0-9a-fA-F]{40}/.test(t) && DATA_HINT.test(t);
+}
 
 /**
  * 主人私聊的一句话 → 回答文本；不是数据问题返回 null（调用方回帮助）。
@@ -227,7 +226,7 @@ export const DASH_QA_HINT =
  */
 export async function answerDashQuestion(env, text, deps = {}) {
   const t = String(text || "").trim();
-  if (!t || t.startsWith("/") || /0x[0-9a-fA-F]{40}/.test(t)) return null;
+  if (!looksLikeData(t)) return null;
   const today = bjDate();
   const it = await understand(env, t, today, deps.gen || geminiGenerate);
   if (!it || it.kind !== "data" || !it.metrics.length) return null;

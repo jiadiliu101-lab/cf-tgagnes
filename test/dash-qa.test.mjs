@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
-import { parseQaIntent, keywordIntent, understand, formatAnswer, sumRange, answerDashQuestion } from "../src/dash-qa.js";
-import { handleAgnesQueryUpdate } from "../src/tpquery.js";
+import { parseQaIntent, keywordIntent, understand, formatAnswer, sumRange, answerDashQuestion, looksLikeData } from "../src/dash-qa.js";
 
 // 看板 2026-12-09 03:00（北京）真实数据生成的 qa-stats（看板 lib/qa-stats.mjs）
 const S = JSON.parse(fs.readFileSync(new URL("./fixtures/qa-stats-2026-12-09.json", import.meta.url)));
@@ -24,6 +23,8 @@ test("关键词兜底", () => {
   assert.equal(keywordIntent("新合约出售TP多少").contract, "new");
   assert.deepEqual(keywordIntent("还有多少求购单未成交").metrics, ["buyOpen"]);
   assert.equal(keywordIntent("你好"), null);
+  assert.equal(keywordIntent("业绩排行前十是谁"), null);
+  assert.equal(keywordIntent("日报去掉TP到账那行"), null);
 });
 
 test("日期以代码解析为准，Gemini 不可用时走关键词", async () => {
@@ -68,25 +69,15 @@ test("answerDashQuestion：命令 / 地址 / 无关话题不处理", async () =>
   assert.match(a, /累计（11-28 起）：12,954\.8756 TP/);
 });
 
-test("只回主人私聊：陌生人私聊、群里都不走看板问答", async () => {
-  const env = { ALLOWED_CHAT_ID: "6911005579" };
-  const sent = []; let asked = 0;
-  const deps = {
-    tg: async (m, p) => { sent.push([m, p]); return { ok: true, result: { id: 1, username: "TT996_bot" } }; },
-    store: async (path) => (path.endsWith("/list") ? { seen: [], grants: [] } : {}),
-    llm: async () => null,
-    dashQa: async () => { asked++; return "ANSWER"; },
-    dashQaHint: "HINT",
-  };
-  const dm = (from, text) => ({ message: { chat: { id: from, type: "private" }, from: { id: from }, text } });
-  assert.equal(await handleAgnesQueryUpdate(dm(123, "新合约卖出多少TP"), env, deps), "dm:not-owner");
-  assert.equal(asked, 0);
-  assert.equal(await handleAgnesQueryUpdate({ message: { chat: { id: -100, type: "supergroup" }, from: { id: 6911005579 }, text: "新合约卖出多少TP" } }, env, deps), "group:unauthorized");
-  assert.equal(asked, 0);
-  assert.equal(await handleAgnesQueryUpdate(dm(6911005579, "新合约卖出多少TP"), env, deps), "dm:dash-qa");
-  assert.equal(asked, 1);
-  assert.ok(sent.some(([m, p]) => m === "sendMessage" && p.text === "ANSWER"));
-  deps.dashQa = async () => null;
-  assert.equal(await handleAgnesQueryUpdate(dm(6911005579, "你好"), env, deps), "dm:dash-qa-hint");
-  assert.ok(sent.some(([m, p]) => m === "sendMessage" && p.text === "HINT"));
+test("只有带数据词的消息才走问答，普通聊天不多调用 Gemini", async () => {
+  assert.equal(looksLikeData("新合约今天卖出多少TP"), true);
+  assert.equal(looksLikeData("昨天认购多少"), true);
+  assert.equal(looksLikeData("帮我写一首诗"), false);
+  assert.equal(looksLikeData("/help"), false);
+  let called = 0;
+  const gen = async () => { called++; return { text: "{}" }; };
+  assert.equal(await answerDashQuestion({ GEMINI_API_KEY: "x" }, "帮我写一首诗", { gen, stats: S }), null);
+  assert.equal(called, 0);
+  // 像数据问题但问答答不了（排行）→ Gemini 说 other → 返回 null，交回正常聊天
+  assert.equal(await answerDashQuestion({ GEMINI_API_KEY: "x" }, "业绩排行前十是谁", { gen: fakeGen({ kind: "other", metrics: [] }), stats: S }), null);
 });
