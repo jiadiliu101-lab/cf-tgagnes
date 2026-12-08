@@ -1,27 +1,17 @@
-import { getAddr, upChainAny } from "../src/tpquery.js";
-import { periodDelta } from "../src/tpq-period.js";
-import { LEVEL1 } from "../meal/src/level1.mjs";
-const env = { TP_DASHBOARD_URL: "https://tp-dashboard-aeg.pages.dev" };
-const T = ["0xD6eB73Ea5441B7a165f8F7c6738aE78511d9571C","0xba848dad87c6aedd82ed8255ac940f66e093194f","0x98143880c18e4a164afcbd1c84a8207ee1c8a33f","0xea19ffc08d2088cc6e34e9ce2c6fadb2a9ae1275"].map(s=>s.toLowerCase());
-const L = new Set([...LEVEL1.map(s=>s.toLowerCase()), ...T]);
-const deps = { base: env.TP_DASHBOARD_URL, getAddr: x => getAddr(env, x), now: Date.now() };
-const nested = Object.fromEntries(T.map(t=>[t,[]]));
-const list = [...L];
-for (let i = 0; i < list.length; i += 12) {
-  await Promise.all(list.slice(i, i+12).map(async a => {
-    const r = await getAddr(env, a); if (!r) return;
-    const u = await upChainAny(env, r, L);
-    if (u.found && nested[u.root]) nested[u.root].push(a);
-  }));
-}
-const day = "2026-12-08";
-const v = r => (r.personalUsdt||0) + (r.teamUsdt||0);
-const w = r => (r.personalWithdraw||0) + (r.teamWithdraw||0);
-const dd = async a => { const p = await periodDelta(a, day, day, deps); return p.ok ? p.delta.personalUsdt + p.delta.teamUsdt : NaN; };
-for (const t of T) {
-  const r = await getAddr(env, t);
-  let tot = v(r), add = await dd(t), wd = r.teamWithdraw || 0;
-  const subs = [];
-  for (const n of nested[t]) { const x = await getAddr(env, n); const a = await dd(n); tot -= v(x); add -= a; wd -= w(x); subs.push([n.slice(0,8), v(x), a, +w(x).toFixed(2)]); }
-  console.log("ROW", JSON.stringify({ t, inL1: LEVEL1.includes(t), self: v(r), selfAdd: await dd(t), tw: r.teamWithdraw, dedup: tot, add, wd: +wd.toFixed(2), subs }));
+const B = "https://tp-dashboard-aeg.pages.dev/all/";
+const get = async f => { const r = await fetch(B + f); if (!r.ok) throw new Error(f + " " + r.status); return r.json(); };
+const rowsJ = await get("rows.json"); const txJ = await get("tx.json");
+const rows = Array.isArray(rowsJ) ? rowsJ : (rowsJ.rows || []);
+const tx = Array.isArray(txJ) ? txJ : (txJ.tx || []);
+console.log("INFO rows", rows.length, "tx", tx.length, "keys", Object.keys(rowsJ).slice(0,5).join(","), Object.keys(txJ).slice(0,5).join(","));
+const ref = new Map(rows.map(r => [String(r.address).toLowerCase(), r.referrer ? String(r.referrer).toLowerCase() : null]));
+const T = { "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c": ["0xfb1a702b091e6f6e32ce0ce11e27e259f513c9c6"], "0xba848dad87c6aedd82ed8255ac940f66e093194f": [], "0x98143880c18e4a164afcbd1c84a8207ee1c8a33f": [], "0xea19ffc08d2088cc6e34e9ce2c6fadb2a9ae1275": [] };
+const inScope = (s, t, cut) => { let a = s, n = 0; while (a && n++ < 100000) { if (cut.includes(a)) return false; if (a === t) return true; a = ref.get(a); } return false; };
+const trades = tx.filter(x => x.type === "buy_order_trade");
+const bj = t => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 10);
+console.log("INFO trades", trades.length, "last", trades.length ? bj(Math.max(...trades.map(x => x.time))) : "");
+for (const [t, cut] of Object.entries(T)) {
+  let tp = 0, u = 0, n = 0, tp08 = 0, tpSelf = 0;
+  for (const x of trades) { const s = String(x.seller || "").toLowerCase(); if (!inScope(s, t, cut)) continue; tp += +x.amount || 0; u += +x.usdtAmount || 0; n++; if (bj(x.time) === "2026-12-08") tp08 += +x.amount || 0; if (s === t) tpSelf += +x.amount || 0; }
+  console.log("ROW", JSON.stringify({ t, tp: +tp.toFixed(4), u: +u.toFixed(2), n, tp08: +tp08.toFixed(4), tpSelf: +tpSelf.toFixed(4) }));
 }
