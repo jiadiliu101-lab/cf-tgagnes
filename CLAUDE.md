@@ -84,8 +84,9 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 项目规则变了：改 `src/kb-default.js` 走 PR，或主人直接 /kb set / /kb add。
 
 ## 看板数据问答机器人（2026-12-09 起，独立 Worker `tp-qa-bot`，代码在 `qa/`）
-- 用户新建的机器人 @openclaw562_bot，只做看板数据问答，**只回主人（`OWNER_ID`）私聊**，群里、别人私聊一律不回。不动 @TT996_bot / @Chat_061bot / @Gm077bot / @Nvidia_0bot（英伟达机器人在跑无限量化；@Gm077bot 聊天会读无限量化快照，「卖出 / 成交」等词会撞车，所以没放那里）。
+- 用户新建的机器人 @openclaw562_bot，**只回主人（`OWNER_ID`）私聊**，群里、别人私聊一律不回。不动 @TT996_bot / @Chat_061bot / @Gm077bot / @Nvidia_0bot（英伟达机器人在跑无限量化；@Gm077bot 聊天会读无限量化快照，「卖出 / 成交」等词会撞车，所以没放那里）。
 - 仓库密钥（用户自己填）：`QA_TG_BOT_TOKEN`、`QA_GEMINI_API_KEY`；main 上 `qa/**`（及它引用的 `src/ai-qa.js`、`src/tpq-period.js`、`src/bot-settings.js`）改动由 `deploy-qa.yml` 自动部署并设 webhook。
 - Gemini 只理解问题（指标 / 合约 new·old·all / 北京日期范围），**数字由代码**从看板 `all/bot/qa-stats.json`（看板 `lib/qa-stats.mjs`，按北京日、按合约汇总）取，固定格式中文回答；Gemini 不可用时关键词兜底；时间先用 `parseDates`。没说时间 = 今日 + 累计；合计时附新旧拆分；新合约累计从 11-30（部署日）算。
-- 「出售 / 卖出 TP」= 求购市场成交的 TP（卖给求购方，不含手续费），和业绩播报「团队卖出 TP」同口径。答不了的（排行、某地址 / 某人 / 团队）回「可以这样问」；带 0x 地址的指去 @TT996_bot。
+- 「出售 / 卖出 TP」= 求购市场成交的 TP（卖给求购方，不含手续费），和业绩播报「团队卖出 TP」同口径。只发一个 0x 地址的指去 @TT996_bot。
+- **其他任何问题都回答**（12-09 用户要求「不做限制，仅限我的私聊」）：看板问答答不了的交给 Gemini 直接中文回答（`CHAT_SYSTEM`：纯文本、不编看板数字，要数字就让用户直接问）。不存聊天记录；对机器人回复点「回复」追问时把那条带上。不读无限量化快照。
 - 发布前：full-check 跑 `qa/scripts/check-live.mjs`（`QA_BASE` 可指向测试站）核对问答数字 = 看板汇总；看板必须先上线 qa-stats.json。

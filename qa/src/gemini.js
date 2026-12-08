@@ -1,10 +1,14 @@
-// 问答机器人自己的 Gemini 调用（只用来理解问题，返回一行 JSON）。密钥在本 Worker 的密钥 GEMINI_API_KEY，不打印。
+// 问答机器人自己的 Gemini 调用：理解看板问题（返回一行 JSON），以及其他问题的直接回答。密钥在本 Worker 的密钥 GEMINI_API_KEY，不打印。
 // 免费档模型忙 / 下线（404 / 429 / 503）时换下一个。
 export const QA_GEMINI_MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3-flash-preview"];
 
-export async function geminiGenerate(env, { system, user, maxOutputTokens = 400, temperature = 0 }) {
+// history：之前的几轮 [{ role: "user" | "model", text }]（可选）
+export async function geminiGenerate(env, { system, user, history = [], maxOutputTokens = 400, temperature = 0 }) {
+  const contents = [];
+  for (const h of history || []) if (h && h.text) contents.push({ role: h.role === "model" ? "model" : "user", parts: [{ text: String(h.text) }] });
+  contents.push({ role: "user", parts: [{ text: String(user) }] });
   const body = {
-    contents: [{ role: "user", parts: [{ text: String(user) }] }],
+    contents,
     generationConfig: { maxOutputTokens, temperature },
   };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
