@@ -169,8 +169,10 @@ function nowText(key, stats, contract) {
 /** 生成回答文本（纯函数，方便测试）。 */
 export function formatAnswer(stats, it) {
   const today = stats.today || bjDate();
-  const first = Object.keys(stats.days || {})[0] || today;
   const cs = it.contract || "all";
+  const dep = stats.newDeployDate || "2026-11-30";
+  let first = Object.keys(stats.days || {})[0] || today;
+  if (cs === "new" && first < dep) first = dep; // 新合约从部署那天算
   const metrics = it.metrics && it.metrics.length ? it.metrics : OVERVIEW;
   const lines = ["📊 " + CS_NAME[cs] + (metrics.length === 1 ? " · " + METRICS[metrics[0]].name : "")];
   const dated = metrics.filter((k) => !NOW_ONLY.has(k));
@@ -191,7 +193,6 @@ export function formatAnswer(stats, it) {
       { lbl: "累计（" + md(first) + " 起）", from: null, to: null },
     ];
   }
-  if (cs === "new" && periods.some((p) => !p.from || p.from < (stats.newDeployDate || "2026-11-30"))) notes.push("新合约 " + (stats.newDeployDate || "2026-11-30") + " 部署");
 
   for (const p of periods) {
     if (!dated.length) break;

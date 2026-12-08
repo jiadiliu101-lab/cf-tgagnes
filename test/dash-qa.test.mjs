@@ -42,7 +42,7 @@ test("真实数据：新合约卖出 TP（累计 = 看板 buyOrderStats.filledAm
   const t = formatAnswer(S, { kind: "data", metrics: ["sold"], contract: "new", from: null, to: null });
   assert.match(t, /^📊 新合约 · 求购市场卖出 TP/);
   assert.match(t, /今日（12-09，截至 03:00）：450 TP · 1 笔 · 卖方收到 509.85 U · 手续费 22.5 TP/);
-  assert.match(t, /累计（11-28 起）：12,954\.8756 TP · 678 笔/);
+  assert.match(t, /累计（11-30 起）：12,954\.8756 TP · 678 笔/);
   assert.match(t, /数据截至北京 2026-12-09 03:00/);
   const y = formatAnswer(S, { kind: "data", metrics: ["sold"], contract: "new", from: "2026-12-08", to: "2026-12-08" });
   assert.match(y, /12-08：3,824\.9308 TP/);
@@ -57,6 +57,7 @@ test("真实数据：合计 = 看板全部页总业绩 383,660，带新旧拆分
 test("超出范围 / 当前值", () => {
   assert.match(formatAnswer(S, { kind: "data", metrics: ["sub"], contract: "all", from: "2026-12-20", to: "2026-12-21" }), /还没有数据/);
   assert.match(formatAnswer(S, { kind: "data", metrics: ["sub"], contract: "all", from: "2026-11-01", to: "2026-11-29" }), /看板数据从 2026-11-28 开始/);
+  assert.match(formatAnswer(S, { kind: "data", metrics: ["sub"], contract: "new", from: "2026-11-29", to: "2026-11-29" }), /还没有数据|看板数据从 2026-11-30 开始/);
   assert.match(formatAnswer(S, { kind: "data", metrics: ["buyOpen"], contract: "new" }), /未成交求购单（当前）：51 笔 · 剩余 2,180\.5615 TP/);
 });
 
@@ -66,7 +67,7 @@ test("answerDashQuestion：命令 / 地址 / 无关话题不处理", async () =>
   assert.equal(await answerDashQuestion(env, "0x" + "1".repeat(40) + " 业绩"), null);
   assert.equal(await answerDashQuestion(env, "今天天气怎么样", { gen: fakeGen({ kind: "other", metrics: [] }), stats: S }), null);
   const a = await answerDashQuestion(env, "新合约一共卖出多少TP", { gen: fakeGen({ kind: "data", metrics: ["sold"], contract: "new" }), stats: S });
-  assert.match(a, /累计（11-28 起）：12,954\.8756 TP/);
+  assert.match(a, /累计（11-30 起）：12,954\.8756 TP/);
 });
 
 test("只有带数据词的消息才走问答，普通聊天不多调用 Gemini", async () => {
