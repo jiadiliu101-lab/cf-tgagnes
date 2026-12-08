@@ -1,13 +1,14 @@
-// 看板数据问答（只在 Gemini 机器人 @Gm077bot 的主人私聊里用；答不了的照旧交给正常聊天）：
+// 看板数据问答（独立机器人 @openclaw562_bot / Worker tp-qa-bot，只回主人私聊）：
 //   Gemini 只负责「理解问题」：问的是哪几项数字、哪个合约（新 / 旧 / 合计）、哪几天（北京时间）；
 //   数字一律由代码从看板 all/bot/qa-stats.json（看板 lib/qa-stats.mjs 每次刷新生成，按北京日、按合约汇总）取，回答是固定格式的中文。
 //   Gemini 不可用时用关键词兜底；时间先用代码解析（和 AI 业绩问答同一套 parseDates），认不出才用 Gemini 给的日期。
 
 import { geminiGenerate } from "./gemini.js";
-import { parseDates } from "./ai-qa.js";
-import { bjDate } from "./tpq-period.js";
+// 时间说法解析和主机器人 AI 业绩问答共用一套（只读引用，打包进本 Worker；主 Worker 不受影响）
+import { parseDates } from "../../src/ai-qa.js";
+import { bjDate } from "../../src/tpq-period.js";
 
-const UA = "Mozilla/5.0 (compatible; cf-tgagnes-dashqa/1.0)";
+const UA = "Mozilla/5.0 (compatible; tp-qa-bot/1.0)";
 
 // 名称和看板一致（购买股东、已领 U / 已领 TP 的分类、求购挂单 / 成交）
 export const METRICS = {
@@ -214,20 +215,13 @@ export function formatAnswer(stats, it) {
   return lines.join("\n");
 }
 
-// 消息里有这些词才走看板问答，其余照旧正常聊天（不多调用一次 Gemini）
-const DATA_HINT = /(TP|业绩|入金|认购|公募|股东|1000\s*U|节点|注册|绑定|人数|已领|领取|提现|到账|奖励|卖出|出售|卖了|成交|挂单|求购|撤单|基金会|待领取|新合约|旧合约|看板|概况|汇总|总览|数据)/i;
-export function looksLikeData(text) {
-  const t = String(text || "").trim();
-  return !!t && !t.startsWith("/") && !/0x[0-9a-fA-F]{40}/.test(t) && DATA_HINT.test(t);
-}
-
 /**
- * 主人私聊的一句话 → 回答文本；不是数据问题返回 null（调用方回帮助）。
+ * 主人私聊的一句话 → 回答文本；不是看板数据问题返回 null（调用方回「可以这样问」）。
  * deps.gen / deps.stats 只给测试注入。
  */
 export async function answerDashQuestion(env, text, deps = {}) {
   const t = String(text || "").trim();
-  if (!looksLikeData(t)) return null;
+  if (!t || t.startsWith("/") || /0x[0-9a-fA-F]{40}/.test(t)) return null;
   const today = bjDate();
   const it = await understand(env, t, today, deps.gen || geminiGenerate);
   if (!it || it.kind !== "data" || !it.metrics.length) return null;

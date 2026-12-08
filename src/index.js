@@ -7,7 +7,6 @@
  * Secrets stay in Workers Secrets, never in this file.
  */
 import { geminiGenerate, GEMINI_SYSTEM, friendlyGeminiError } from "./gemini.js";
-import { answerDashQuestion } from "./dash-qa.js";
 import { agnesJson, agnesGet, friendlyAgnesError, validRelayUrl, isRelayPending, isRelaySettled, parseAgnesHttp } from "./agnes.js";
 import { nvidiaGenerate, NVIDIA_SYSTEM, friendlyNvidiaError } from "./nvidia.js";
 import { tpRoute, handleTp } from "./tp.js";
@@ -69,7 +68,6 @@ const HELP =
 const GEMINI_HELP =
   "我是 Gemini 助手（@Gm077bot）。\n\n" +
   "私聊：直接发文字跟我聊天。\n" +
-  "看板数据问答（仅私聊）：直接问，例如「新合约今天卖出多少 TP」「昨天认购和购买股东各多少」「最近 7 天已领 U」「现在还有多少求购单没成交」「12月5日 数据概况」。数字取自 TP 看板（全部页数据），分新合约 / 旧合约 / 新旧合计。\n" +
   "/reset  清空记录\n" +
   "/help   查看帮助\n\n" +
   "群组协作讨论请找主持人 @Chat_061bot（把主持人和各位成员都拉进同一群，发送 /讨论@Chat_061bot 任务，一起迭代出最终方案）。\n" +
@@ -1100,14 +1098,6 @@ async function handleGeminiUpdate(update, env) {
     }
     if (!text) return;
     await tgGeminiBot(env, "sendChatAction", { chat_id: chatId, action: "typing" });
-    // 看板数据问答（只在主人私聊）：带数据词的问题先由 dash-qa 回答（Gemini 理解问题，数字取自看板 all/bot/qa-stats.json）；答不了的照旧聊天
-    const ans = await answerDashQuestion(env, text).catch(() => null);
-    if (ans) {
-      await tgGeminiBot(env, "sendMessage", { chat_id: chatId, text: ans });
-      await appendGeminiHistory(env, chatId, text, ans);
-      safeLog("gemini dash-qa");
-      return;
-    }
     await geminiChatReply(env, chatId, text);
     safeLog("gemini chat");
   } catch (err) {
@@ -1139,16 +1129,6 @@ async function handleGeminiGroup(msg, env) {
   } catch (err) {
     safeLog("gemini group error");
   }
-}
-
-// 把看板问答也记进聊天记录，后面接着聊时 Gemini 能看到刚才的数字
-async function appendGeminiHistory(env, chatId, text, reply) {
-  try {
-    const res = await storeCall(env, "/hist/get", { ns: "gemini", chatId });
-    const history = Array.isArray(res && res.messages) ? res.messages : [];
-    const next = [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-20);
-    await storeCall(env, "/hist/put", { ns: "gemini", chatId, messages: next });
-  } catch {}
 }
 
 async function geminiChatReply(env, chatId, text) {

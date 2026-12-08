@@ -1,0 +1,55 @@
+# 部署看板数据问答机器人 tp-qa-bot（@openclaw562_bot，独立 Worker，不动主机器人 cf-tgagnes）。
+# 触发：main 上 qa/ 或它引用的 src/ai-qa.js、src/tpq-period.js、src/bot-settings.js 有改动时自动部署；也可在 Actions 页面手动运行。
+# 仓库密钥 QA_TG_BOT_TOKEN（机器人 Token）、QA_GEMINI_API_KEY（Gemini 密钥）只写进 Worker 密钥，不打印。
+name: Deploy tp-qa-bot
+on:
+  push:
+    branches: [main]
+    paths: ["qa/**", "src/ai-qa.js", "src/tpq-period.js", "src/bot-settings.js", ".github/workflows/deploy-qa.yml"]
+  workflow_dispatch:
+concurrency:
+  group: deploy-qa
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: qa
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+      BOT_TOKEN: ${{ secrets.QA_TG_BOT_TOKEN }}
+      GEMINI_KEY: ${{ secrets.QA_GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 单元测试
+        run: node --test test/qa.test.mjs
+      - name: 检查仓库密钥
+        run: |
+          test -n "$BOT_TOKEN" || { echo "缺少仓库密钥 QA_TG_BOT_TOKEN"; exit 1; }
+          test -n "$GEMINI_KEY" || { echo "缺少仓库密钥 QA_GEMINI_API_KEY"; exit 1; }
+      - name: 部署
+        run: npx --yes wrangler@4 deploy
+      - name: 写入 Worker 密钥
+        run: |
+          printf %s "$BOT_TOKEN" | npx --yes wrangler@4 secret put TG_BOT_TOKEN
+          printf %s "$BOT_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
+          printf %s "$GEMINI_KEY" | npx --yes wrangler@4 secret put GEMINI_API_KEY
+      - name: 设置 Webhook 和命令菜单
+        run: |
+          SECRET=$(printf %s "$BOT_TOKEN" | sha256sum | cut -c1-48)
+          URL="https://tp-qa-bot.jiadiliu101.workers.dev/tg"
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/setWebhook" \
+            --data-urlencode "url=${URL}" --data-urlencode "secret_token=${SECRET}" \
+            --data-urlencode 'allowed_updates=["message"]' --data-urlencode "drop_pending_updates=true" | jq -c '{ok,description}'
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/setMyCommands" -H 'content-type: application/json' \
+            -d "$(node -e 'import("./src/bot.mjs").then(m=>console.log(JSON.stringify({commands:m.COMMANDS.map(([command,description])=>({command,description}))})))')" | jq -c '{ok,description}'
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/getWebhookInfo" | jq -c '.result | {url,pending_update_count,last_error_message}'
+          curl -sf "https://api.telegram.org/bot${BOT_TOKEN}/getMe" | jq -c '.result | {username}'

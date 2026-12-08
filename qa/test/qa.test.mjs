@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
-import { parseQaIntent, keywordIntent, understand, formatAnswer, sumRange, answerDashQuestion, looksLikeData } from "../src/dash-qa.js";
+import { parseQaIntent, keywordIntent, understand, formatAnswer, sumRange, answerDashQuestion } from "../src/dash-qa.js";
+import { handleUpdate, HELP, NOT_UNDERSTOOD } from "../src/bot.mjs";
 
 // 看板 2026-12-09 03:00（北京）真实数据生成的 qa-stats（看板 lib/qa-stats.mjs）
 const S = JSON.parse(fs.readFileSync(new URL("./fixtures/qa-stats-2026-12-09.json", import.meta.url)));
@@ -66,19 +67,40 @@ test("answerDashQuestion：命令 / 地址 / 无关话题不处理", async () =>
   assert.equal(await answerDashQuestion(env, "/help"), null);
   assert.equal(await answerDashQuestion(env, "0x" + "1".repeat(40) + " 业绩"), null);
   assert.equal(await answerDashQuestion(env, "今天天气怎么样", { gen: fakeGen({ kind: "other", metrics: [] }), stats: S }), null);
+  assert.equal(await answerDashQuestion(env, "你好", { gen: fakeGen({ kind: "other", metrics: [] }), stats: S }), null);
   const a = await answerDashQuestion(env, "新合约一共卖出多少TP", { gen: fakeGen({ kind: "data", metrics: ["sold"], contract: "new" }), stats: S });
   assert.match(a, /累计（11-30 起）：12,954\.8756 TP/);
 });
 
-test("只有带数据词的消息才走问答，普通聊天不多调用 Gemini", async () => {
-  assert.equal(looksLikeData("新合约今天卖出多少TP"), true);
-  assert.equal(looksLikeData("昨天认购多少"), true);
-  assert.equal(looksLikeData("帮我写一首诗"), false);
-  assert.equal(looksLikeData("/help"), false);
-  let called = 0;
-  const gen = async () => { called++; return { text: "{}" }; };
-  assert.equal(await answerDashQuestion({ GEMINI_API_KEY: "x" }, "帮我写一首诗", { gen, stats: S }), null);
-  assert.equal(called, 0);
-  // 像数据问题但问答答不了（排行）→ Gemini 说 other → 返回 null，交回正常聊天
+test("像数据问题但答不了（排行）→ Gemini 说 other → null", async () => {
   assert.equal(await answerDashQuestion({ GEMINI_API_KEY: "x" }, "业绩排行前十是谁", { gen: fakeGen({ kind: "other", metrics: [] }), stats: S }), null);
+});
+
+test("机器人：只回主人私聊；群里、别人私聊不回；地址指去 @TT996_bot", async () => {
+  const env = { OWNER_ID: "6911005579" };
+  const sent = [];
+  const deps = { send: async (c, t) => { sent.push([c, t]); }, typing: async () => {}, answer: async () => "ANSWER" };
+  const dm = (id, text) => ({ message: { chat: { id, type: "private" }, from: { id }, text } });
+  assert.equal(await handleUpdate(dm(123, "新合约卖出多少TP"), env, deps), "dm:not-owner");
+  assert.equal(await handleUpdate({ message: { chat: { id: -100, type: "supergroup" }, from: { id: 6911005579 }, text: "新合约卖出多少TP" } }, env, deps), "ignored:group");
+  assert.equal(await handleUpdate({ message: { chat: { id: 6911005579, type: "private" }, from: { id: 1, is_bot: true }, text: "x" } }, env, deps), "ignored");
+  assert.equal(sent.length, 0);
+  assert.equal(await handleUpdate(dm(6911005579, "新合约卖出多少TP"), env, deps), "answered");
+  assert.deepEqual(sent.pop(), ["6911005579", "ANSWER"]);
+  assert.equal(await handleUpdate(dm(6911005579, "/help"), env, deps), "help");
+  assert.equal(sent.pop()[1], HELP);
+  assert.equal(await handleUpdate(dm(6911005579, "0x" + "a".repeat(40)), env, deps), "addr");
+  assert.match(sent.pop()[1], /@TT996_bot/);
+  deps.answer = async () => null;
+  assert.equal(await handleUpdate(dm(6911005579, "你好"), env, deps), "not-understood");
+  assert.equal(sent.pop()[1], NOT_UNDERSTOOD);
+  assert.equal(await handleUpdate(dm(6911005579, "x"), {}, deps), "dm:not-owner"); // 没配 OWNER_ID 谁都不回
+});
+
+test("Worker：webhook 密钥不对返回 401", async () => {
+  const { default: w } = await import("../src/index.js");
+  const r = await w.fetch(new Request("https://x/tg", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "bad" }, body: "{}" }), { WEBHOOK_SECRET: "good" }, { waitUntil() {} });
+  assert.equal(r.status, 401);
+  const ok = await w.fetch(new Request("https://x/tg", { method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": "good" }, body: "{}" }), { WEBHOOK_SECRET: "good" }, { waitUntil() {} });
+  assert.equal(ok.status, 200);
 });

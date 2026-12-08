@@ -19,6 +19,10 @@ jobs:
         run: node --test $(ls test/*.test.mjs | grep -v '/admin.test.mjs$')
       - name: 业绩播报机器人测试
         run: node --test report/test/report.test.mjs
+      - name: 看板问答机器人测试
+        run: node --test qa/test/qa.test.mjs
+      - name: 真实数据核对（看板问答数字 = 看板汇总；看板没上线 qa-stats.json 时跳过）
+        run: node qa/scripts/check-live.mjs
       - name: 真实数据核对（按时间段查业绩 = 看板日结全站当天总业绩）
         run: node scripts/check-period-live.mjs
       - name: 真实数据核对（余额监控地址的 USDT / BNB）
