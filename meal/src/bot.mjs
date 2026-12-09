@@ -65,12 +65,25 @@ async function loadAll(store, prefix) {
 }
 
 const nameOf = (tags, a) => (tags.get(a) && tags.get(a).name) || "";
-// 一级地址和名字群里不显示
-const label = (r, tags, a) => (r.ledger.get(a) && r.ledger.get(a).isL1 ? (r.ledger.get(a).isExt ? "独立额度" : "一级") : `${nameOf(tags, a) || "未命名"} ${a}`);
+// 12-09 用户要求：一级 / 独立额度也显示名字（看板备注）和地址
+let NAMES = new Map();
+const l1Label = (a) => (NAMES.get(a) ? `「${NAMES.get(a)}」${a}` : a);
+const label = (r, tags, a) => (r.ledger.get(a) && r.ledger.get(a).isL1 ? (r.ledger.get(a).isExt ? "独立额度 " : "一级 ") + l1Label(a) : `${nameOf(tags, a) || "未命名"} ${a}`);
+// 每次查询都写明在谁伞下
+function pushLine(L, r) {
+  const ln = r.line || {};
+  if (!ln.l1 && !ln.ext) { if (!r.isRoot) L.push(r.isL1 && !r.isExt ? "上面没有其他一级" : "所在伞下：不在任何一级伞下"); return; }
+  const parts = [];
+  if (ln.l1) parts.push(`一级 ${l1Label(ln.l1)}`);
+  if (ln.ext) parts.push(`独立额度 ${l1Label(ln.ext)}`);
+  L.push((r.isL1 && !r.isExt ? "上级一级：" : "所在伞下：") + parts.join(" › "));
+  if (r.isExt && ln.l1) L.push("（独立额度：这条线的股东已从该一级的额度里扣出）");
+}
 
 function report(r, tags, pays, data) {
   const L = ["地址 " + r.addr];
   if (r.isRoot) { L.push("❌ 根地址不参与餐补"); return L.join("\n"); }
+  pushLine(L, r);
   if (r.isL1) {
     const e = r.ledger.get(r.addr);
     L.push((r.isExt ? "独立额度（不脱离上级，单独算额度）" : "一级") + (r.isShareholder ? "" : "（本人没有购买股东）"));
@@ -112,7 +125,7 @@ function report(r, tags, pays, data) {
 }
 
 function pushCut(L, r, tags) {
-  if (r.cutL1.length) L.push(`伞下另有看板一级 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
+  if (r.cutL1.length) L.push(`伞下另有一级 / 独立额度 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
   if (!r.cutTags.length) return;
   L.push(`客服已备注下级 ${r.cutTags.length} 个，共 ${r.cutTags.reduce((s, c) => s + c.count, 0)} 个股东：`);
   for (const c of r.cutTags.slice(0, 20)) {
@@ -142,6 +155,7 @@ export async function handleUpdate(update, ctx) {
   if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
 
   const { store } = ctx;
+  if (ctx.getNames) { try { NAMES = (await ctx.getNames()) || new Map(); } catch { NAMES = new Map(); } } else NAMES = new Map();
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);
   if (p.cmd === "yiji") {
     const data = await ctx.getData();
