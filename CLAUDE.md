@@ -43,6 +43,10 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 每 10 分钟查 BSC 上 `0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873`：USDT（`0x55d3…7955`）< 200（12-07 用户从 100 改为 200）或 BNB < 0.005 时，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。
 - 每项只提醒一次：状态存 `balwatch:state`；充回门槛以上后，下次再低于才再提醒。要加地址 / 改门槛改 `WATCHES`。
 
+## 看板刷新监控（2026-12-09 起，`src/dash-watch.mjs`）
+- 看板刷新任务每轮结束写心跳（看板 `/api/refresh-status`，`lib/refresh-status.mjs`，只有正式站 main 写）。机器人每 10 分钟读一次，由 @Chat_061bot 私聊主人：连续 2 次刷新失败；或超过「2 个刷新间隔 + 15 分钟」没有成功（白天 35 分钟、北京 01–03 点 75 分钟、03–10 点 135 分钟）；或心跳接口连续 2 次读不到。
+- 每次故障只提醒一次（`dashwatch:state`），恢复后发「已恢复」。起因：12-09 14:50 起 Pages 文件数超限，看板停了近 4 小时没人知道。
+
 ## 业绩播报机器人（2026-12-09 起，独立 Worker `tp-report-bot`，代码在 `report/`）
 - 用户新建的机器人，Token 在仓库密钥 `REPORT_TG_BOT_TOKEN`（用户自己填）；main 上 `report/**` 改动由 `deploy-report.yml` 自动部署并设 webhook。
 - 只有主人（`OWNER_ID`）在群里发命令才有效：`/播报 地址`（/bobao，可多个）、`/取消播报 地址`（/quxiao）、`/播报列表`（/liebiao）、`/播报测试`（/ceshi，马上发一次）。只能加看板有备注的地址；每群最多 40 个。

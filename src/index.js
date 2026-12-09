@@ -13,6 +13,7 @@ import { tpRoute, handleTp } from "./tp.js";
 import { runDailyReportCron, storeLock, kvLock, sendMessageOnly, DEFAULT_CHAT_ID as TP_DEFAULT_CHAT_ID } from "./tp-daily-report.mjs";
 import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watch.mjs";
 import { runBalWatch, readBalances } from "./bal-watch.mjs";
+import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
@@ -270,6 +271,7 @@ export default {
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
     ctx.waitUntil(runTpBuyWatch(env));
     ctx.waitUntil(runTpBalWatch(env));
+    ctx.waitUntil(runTpDashWatch(env));
   },
 };
 
@@ -2055,6 +2057,26 @@ async function runTpBalWatch(env) {
     return r;
   } catch (e) {
     safeLog("bal-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "cron-threw" };
+  }
+}
+
+// 看板刷新监控：连续 2 次失败 / 太久没成功刷新 / 看板打不开 → @Chat_061bot 私聊主人（同余额监控）
+async function runTpDashWatch(env) {
+  try {
+    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+    const base = String(env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev").replace(/\/+$/, "");
+    const r = await runDashWatch({
+      lock,
+      readStatus: async () => { const res = await fetch(base + STATUS_PATH, { signal: AbortSignal.timeout(15_000), cf: { cacheTtl: 0 } }); if (!res.ok) throw new Error("status " + res.status); return res.json(); },
+      send: text => sendMessageOnly(token, chatId, text),
+    });
+    if (r.bad || r.sent) safeLog("dash-watch", JSON.stringify(r).slice(0, 200));
+    return r;
+  } catch (e) {
+    safeLog("dash-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
     return { error: "cron-threw" };
   }
 }

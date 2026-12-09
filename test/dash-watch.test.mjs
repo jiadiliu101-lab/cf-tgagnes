@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runDashWatch, judge, intervalMin, staleLimitMin } from "../src/dash-watch.mjs";
+
+const T = s => Math.floor(Date.parse(s) / 1000);
+const mem = () => { const m = new Map(); return { get: async k => m.get(k), put: async (k, v) => m.set(k, v) }; };
+
+test("刷新间隔按北京时间：白天 10 分钟、01–03 点 30 分钟、03–10 点 1 小时", () => {
+  assert.equal(intervalMin(T("2026-12-09T14:50:00+08:00")), 10);
+  assert.equal(intervalMin(T("2026-12-09T02:00:00+08:00")), 30);
+  assert.equal(intervalMin(T("2026-12-09T05:00:00+08:00")), 60);
+  assert.equal(staleLimitMin(T("2026-12-09T14:50:00+08:00")), 35);
+});
+
+test("连续 2 次失败才提醒；太久没成功也提醒", () => {
+  const ok = T("2026-12-09T14:50:00+08:00");
+  assert.equal(judge({ lastOkAt: ok, failStreak: 1 }, ok + 600, 0).bad, false);
+  assert.match(judge({ lastOkAt: ok, failStreak: 2 }, ok + 1200, 0).reason, /连续失败 2 次/);
+  assert.equal(judge({ lastOkAt: ok, failStreak: 0 }, ok + 34 * 60, 0).bad, false);
+  assert.match(judge({ lastOkAt: ok, failStreak: 0 }, ok + 40 * 60, 0).reason, /40 分钟没有成功刷新/);
+  const night = T("2026-12-09T05:00:00+08:00");
+  assert.equal(judge({ lastOkAt: night }, night + 120 * 60, 0).bad, false); // 夜里每小时一次，2 小时内不算
+  assert.equal(judge(null, ok, 1).bad, false);
+  assert.match(judge(null, ok, 2).reason, /打不开/);
+  assert.equal(judge({}, ok, 0).bad, false); // 还没有心跳
+});
+
+test("每次故障只提醒一次，恢复后发「已恢复」", async () => {
+  const lock = mem(), sent = [];
+  const ok = T("2026-12-09T14:50:00+08:00");
+  let st = { lastOkAt: ok, failStreak: 2, lastUrl: "https://github.com/a/b/actions/runs/9" };
+  const deps = now => ({ lock, now, readStatus: async () => st, send: async t => { sent.push(t); return { ok: true }; } });
+  assert.equal((await runDashWatch(deps(ok + 1200))).sent, "alert");
+  assert.match(sent[0], /看板刷新异常[\s\S]*连续失败 2 次[\s\S]*最后一次成功：北京 12-09 14:50/);
+  assert.equal((await runDashWatch(deps(ok + 1800))).sent, null);
+  st = { lastOkAt: ok + 2400, failStreak: 0 };
+  assert.equal((await runDashWatch(deps(ok + 2500))).sent, "recovered");
+  assert.match(sent[1], /已恢复/);
+  assert.equal(sent.length, 2);
+});
