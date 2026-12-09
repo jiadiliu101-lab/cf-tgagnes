@@ -32,9 +32,9 @@ function makeCtx(env = { ALLOWED_CHATS: "-100" }) {
 const msg = (text, chat = -100) => ({ message: { message_id: 1, text, chat: { id: chat, type: chat > 0 ? "private" : "supergroup" }, from: { id: 9, first_name: "客服" } } });
 const say = async (c, t) => { await handleUpdate(msg(t), c.ctx); return c.sent.at(-1); };
 
-test("一级名单：222 个、小写、无重复", () => {
-  assert.equal(LEVEL1.length, 222);
-  assert.equal(new Set(LEVEL1).size, 222);
+test("一级名单：221 个、小写、无重复", () => {
+  assert.equal(LEVEL1.length, 221);
+  assert.equal(new Set(LEVEL1).size, 221);
   assert.ok(LEVEL1.every((a) => /^0x[0-9a-f]{40}$/.test(a)));
 });
 
