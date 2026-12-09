@@ -7,6 +7,7 @@ workers_dev = true
 
 [vars]
 MEAL_DATA_URL = "https://tp-dashboard-aeg.pages.dev/all/meal.json"
+NOTES_URL = "https://tp-dashboard-aeg.pages.dev/api/notes"
 # 允许使用的客服群 ID（逗号分隔）。未填时只有 /qunhao、/help 可用。
 ALLOWED_CHATS = "-1005679561445"
 
