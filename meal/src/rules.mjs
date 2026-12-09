@@ -41,7 +41,11 @@ export function buildIndex(data, level1 = [], opts = {}) {
   }
   const root = data && data.root ? norm(data.root) : null;
   const l1 = new Set(level1.map(norm).filter((a) => a !== root));
-  return { sh, up, kids, root, l1, l1NeedShareholder: opts.l1NeedShareholder !== false };
+  // 独立额度地址（12-09）：推荐关系上仍在所属一级伞下（查询时照样显示），但额度单独算，
+  // 它这条线的股东从所属一级的额度里扣掉（算额度时和一级一样截断）。
+  const ext = new Set((opts.extra || []).map(norm).filter((a) => a !== root && !l1.has(a)));
+  const cut = new Set([...l1, ...ext]);
+  return { sh, up, kids, root, l1, ext, cut, l1NeedShareholder: opts.l1NeedShareholder !== false };
 }
 
 const isSh = (idx, a) => !!idx.sh[a];
@@ -56,7 +60,7 @@ export function area(idx, x, stop) {
     const a = stack.pop();
     if (seen.has(a)) continue;
     seen.add(a);
-    if (stop.has(a)) { cut.push({ addr: a, count: (isSh(idx, a) ? 1 : 0) + area(idx, a, idx.l1).count }); continue; }
+    if (stop.has(a)) { cut.push({ addr: a, count: (isSh(idx, a) ? 1 : 0) + area(idx, a, idx.cut || idx.l1).count }); continue; }
     if (isSh(idx, a)) count++;
     for (const c of idx.kids.get(a) || []) stack.push(c);
   }
@@ -70,16 +74,18 @@ export function topL1(idx, a) {
   return null;
 }
 
-/** 往上最近的备注或一级（不含本人）。 */
+const isExt = (idx, a) => !!(idx.ext && idx.ext.has(a));
+
+/** 往上最近的备注、独立额度地址或一级（不含本人）。 */
 export function parentNode(idx, a, tags) {
   let p = idx.up[a], g = 0;
-  while (p && g++ < 100000) { if (idx.l1.has(p) || tags.has(p)) return p; p = idx.up[p]; }
+  while (p && g++ < 100000) { if (idx.l1.has(p) || isExt(idx, p) || tags.has(p)) return p; p = idx.up[p]; }
   return null;
 }
 
 export function l1Total(idx, a) {
   if (idx.l1NeedShareholder && !isSh(idx, a)) return 0;
-  return Math.floor(area(idx, a, idx.l1).count / PER_TIER) * TIER_USABLE;
+  return Math.floor(area(idx, a, idx.cut || idx.l1).count / PER_TIER) * TIER_USABLE;
 }
 
 /**
@@ -92,6 +98,10 @@ export function ledger(idx, tags, pays) {
   for (const a of idx.l1) {
     const total = l1Total(idx, a);
     L.set(a, { addr: a, isL1: true, tiers: total / TIER_USABLE, total, parent: null, children: [], ownPaid: paid(a) });
+  }
+  for (const a of idx.ext || []) {
+    const total = l1Total(idx, a);
+    L.set(a, { addr: a, isL1: true, isExt: true, tiers: total / TIER_USABLE, total, parent: null, children: [], ownPaid: paid(a) });
   }
   for (const [a, t] of tags) {
     if (L.has(a)) continue;
@@ -112,16 +122,18 @@ export function ledger(idx, tags, pays) {
 /** 查询 / 备注前的考核。 */
 export function assess(idx, x, tags, pays) {
   x = norm(x);
-  const out = { addr: x, isRoot: !!idx.root && x === idx.root, isShareholder: isSh(idx, x), isL1: idx.l1.has(x), tag: tags.get(x) || null };
+  const out = { addr: x, isRoot: !!idx.root && x === idx.root, isShareholder: isSh(idx, x), isL1: idx.l1.has(x) || isExt(idx, x), isExt: isExt(idx, x), tag: tags.get(x) || null };
   out.ledger = ledger(idx, tags, pays);
   out.top = out.isL1 ? x : topL1(idx, x);
   out.parent = out.isL1 ? null : parentNode(idx, x, tags);
-  const stop = new Set([...idx.l1, ...tags.keys()]);
+  const cutSet = idx.cut || idx.l1;
+  const stop = new Set([...cutSet, ...tags.keys()]);
   const d = area(idx, x, stop);
-  out.pool = area(idx, x, idx.l1).count; // 伞下股东（遇其他一级截断）
+  out.pool = area(idx, x, cutSet).count; // 伞下股东（遇其他一级 / 独立额度截断）
   out.members = d.count; // 去重（再扣已备注下级）
-  out.cutTags = d.cut.filter((c) => !idx.l1.has(c.addr)).sort((a, b) => b.count - a.count);
-  out.cutL1 = d.cut.filter((c) => idx.l1.has(c.addr) && c.count > 0);
+  out.cutTags = d.cut.filter((c) => !cutSet.has(c.addr)).sort((a, b) => b.count - a.count);
+  out.cutL1 = d.cut.filter((c) => cutSet.has(c.addr) && c.count > 0);
+  out.line = lineOf(idx, x);
   out.qualified = !out.isRoot && !out.isL1 && out.isShareholder && !!out.top && out.members >= PER_TIER;
   out.tiersNow = Math.floor(out.pool / PER_TIER);
   out.lockedTiers = out.tag && !out.isL1 ? Number(out.tag.tiers) || 0 : 0;
@@ -130,4 +142,15 @@ export function assess(idx, x, tags, pays) {
   out.canAddTiers = out.parent ? Math.min(want, Math.max(0, Math.floor(out.parentAvail / TIER_USABLE + 1e-9))) : 0;
   out.blockedByParent = want > out.canAddTiers;
   return out;
+}
+
+/** 在谁伞下：往上最近的一级（不含本人），以及途中最近的独立额度地址（在那个一级下面的才算）。 */
+export function lineOf(idx, a) {
+  let p = idx.up[a], g = 0, ext = null;
+  while (p && g++ < 100000) {
+    if (idx.l1.has(p)) return { l1: p, ext };
+    if (!ext && idx.ext && idx.ext.has(p)) ext = p;
+    p = idx.up[p];
+  }
+  return { l1: null, ext };
 }

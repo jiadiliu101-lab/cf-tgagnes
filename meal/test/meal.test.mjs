@@ -27,14 +27,14 @@ function makeCtx(env = { ALLOWED_CHATS: "-100" }) {
     delete: async (k) => m.delete(k),
     list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])),
   };
-  return { m, sent, ctx: { store, env, level1: L1, getData: async () => data(), send: async (t) => sent.push(t), now: () => NOW, botUsername: async () => "meal_bot" } };
+  return { m, sent, ctx: { store, env, level1: L1, extra: [], getData: async () => data(), send: async (t) => sent.push(t), now: () => NOW, botUsername: async () => "meal_bot" } };
 }
 const msg = (text, chat = -100) => ({ message: { message_id: 1, text, chat: { id: chat, type: chat > 0 ? "private" : "supergroup" }, from: { id: 9, first_name: "客服" } } });
 const say = async (c, t) => { await handleUpdate(msg(t), c.ctx); return c.sent.at(-1); };
 
-test("一级名单：222 个、小写、无重复", () => {
-  assert.equal(LEVEL1.length, 222);
-  assert.equal(new Set(LEVEL1).size, 222);
+test("一级名单：221 个、小写、无重复", () => {
+  assert.equal(LEVEL1.length, 221);
+  assert.equal(new Set(LEVEL1).size, 221);
   assert.ok(LEVEL1.every((a) => /^0x[0-9a-f]{40}$/.test(a)));
 });
 
@@ -67,11 +67,11 @@ test("私聊不回复；未开通群只能 /qunhao", async () => {
   assert.match(c.sent.at(-1), /未开通/);
 });
 
-test("查询一级：不显示看板名字；扣除其他一级只显示数量", async () => {
+test("查询一级：写明上面有没有一级；扣除其他一级只显示数量", async () => {
   const c = makeCtx();
   const t = await say(c, "/cha " + A(2));
-  assert.match(t, /^地址 0x0+2\n一级\n伞下购买股东 12 个（不含其他一级）；去重 12 个/);
-  assert.match(t, /伞下另有看板一级 1 个（共 6 个股东），单独算额度，不计入本地址/);
+  assert.match(t, /^地址 0x0+2\n上面没有其他一级\n一级\n伞下购买股东 12 个（不含其他一级）；去重 12 个/);
+  assert.match(t, /伞下另有一级 \/ 独立额度 1 个（共 6 个股东），单独算额度，不计入本地址/);
   assert.doesNotMatch(t, /0x0+6/);
   assert.match(t, /总额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
   assert.match(await say(c, "/cha " + A(7)), /一级（本人没有购买股东）[\s\S]*总额度：0 档/);
@@ -90,9 +90,9 @@ test("下级备注从一级扣；报销；所属一级不显示地址", async ()
   const c = makeCtx();
   let t = await say(c, "@meal_bot " + A(4) + " 老王");
   assert.match(t, /已备注「老王」1 档/);
-  assert.match(t, /下级（上级 一级）/);
+  assert.match(t, /下级（上级 一级 0x0+2）/);
+  assert.match(t, /所在伞下：一级 0x0+2/);
   assert.match(t, /所属一级：总额度 2,000 U · 分给下级 1,000 U · 全线已报销 0 U · 全线剩余 2,000 U/);
-  assert.doesNotMatch(t, /0x0+2/);
   assert.match(await say(c, "/cha " + A(3)), /不合格：去重购买股东 3 个/);
   t = await say(c, "/bx " + A(4) + " 300 12-05 午餐");
   assert.match(t, /本地址可用：700 U/);
@@ -113,4 +113,32 @@ test("上级可用额度不够时不能备注", async () => {
   const c = makeCtx();
   await say(c, "/bx " + A(2) + " 1500");
   assert.match(await say(c, "/bz " + A(4) + " 老王"), /上级可用额度不够分 1 档/);
+});
+
+test("独立额度地址：从所属一级扣出，自己单独按一级公式算额度", () => {
+  const idx = buildIndex(data(), L1, { extra: [A(4)] });
+  assert.equal(area(idx, A(2), idx.cut).count, 6); // 一级 A：12 − C 线 6 个（C 本人 + C1..C5）
+  const L = ledger(idx, new Map(), new Map());
+  assert.equal(L.get(A(2)).total, 1000); // 6 个 → 1 档
+  assert.equal(L.get(A(4)).isExt, true);
+  assert.equal(L.get(A(4)).total, 1000); // C1..C5 = 5 个股东 = 1 档
+  assert.equal(L.get(A(4)).parent, null);
+});
+
+test("独立额度地址：群里查询显示独立额度，备注提示不用备注", async () => {
+  const c = makeCtx();
+  c.ctx.extra = [A(4)];
+  c.ctx.getNames = async () => new Map([[A(2), "薛总"]]);
+  const out = await say(c, "/cha " + A(4));
+  assert.match(out, /所在伞下：一级 「薛总」0x0+2\n（独立额度：这条线的股东已从该一级的额度里扣出）/);
+  assert.match(await say(c, "/cha " + A(51)), /所在伞下：一级 「薛总」0x0+2 › 独立额度 0x0+4/);
+  assert.match(out, /独立额度（仍在上级伞下，额度单独算）/);
+  assert.match(out, /1,000 U/);
+  assert.match(await say(c, "/bz " + A(4) + " 张三"), /这是独立额度地址，不用备注/);
+});
+
+test("独立额度名单：杭州社区在独立额度里，不在一级名单里", async () => {
+  const { EXTRA } = await import("../src/level1.mjs");
+  assert.ok(EXTRA.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
+  assert.ok(!LEVEL1.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
 });

@@ -2,7 +2,7 @@
 // ctx = { store: {get, put, delete, list}, getData, send(text, msg), env, now() 秒, botUsername() }
 // 存储：tag:<地址> = {name, tiers, at, byName, history}；pay:<地址> = [{date, amt, note, at, byName}]
 import { assess, ledger, buildIndex, isAddr, norm, fmtU, bj, r2, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
-import { LEVEL1 } from "./level1.mjs";
+import { LEVEL1, EXTRA } from "./level1.mjs";
 
 export const COMMANDS = [
   ["cha", "查询：/cha 地址"],
@@ -65,20 +65,33 @@ async function loadAll(store, prefix) {
 }
 
 const nameOf = (tags, a) => (tags.get(a) && tags.get(a).name) || "";
-// 一级地址和名字群里不显示
-const label = (r, tags, a) => (r.ledger.get(a) && r.ledger.get(a).isL1 ? "一级" : `${nameOf(tags, a) || "未命名"} ${a}`);
+// 12-09 用户要求：一级 / 独立额度也显示名字（看板备注）和地址
+let NAMES = new Map();
+const l1Label = (a) => (NAMES.get(a) ? `「${NAMES.get(a)}」${a}` : a);
+const label = (r, tags, a) => (r.ledger.get(a) && r.ledger.get(a).isL1 ? (r.ledger.get(a).isExt ? "独立额度 " : "一级 ") + l1Label(a) : `${nameOf(tags, a) || "未命名"} ${a}`);
+// 每次查询都写明在谁伞下
+function pushLine(L, r) {
+  const ln = r.line || {};
+  if (!ln.l1 && !ln.ext) { if (!r.isRoot) L.push(r.isL1 && !r.isExt ? "上面没有其他一级" : "所在伞下：不在任何一级伞下"); return; }
+  const parts = [];
+  if (ln.l1) parts.push(`一级 ${l1Label(ln.l1)}`);
+  if (ln.ext) parts.push(`独立额度 ${l1Label(ln.ext)}`);
+  L.push((r.isL1 && !r.isExt ? "上级一级：" : "所在伞下：") + parts.join(" › "));
+  if (r.isExt && ln.l1) L.push("（独立额度：这条线的股东已从该一级的额度里扣出）");
+}
 
 function report(r, tags, pays, data) {
   const L = ["地址 " + r.addr];
   if (r.isRoot) { L.push("❌ 根地址不参与餐补"); return L.join("\n"); }
+  pushLine(L, r);
   if (r.isL1) {
     const e = r.ledger.get(r.addr);
-    L.push("一级" + (r.isShareholder ? "" : "（本人没有购买股东）"));
+    L.push((r.isExt ? "独立额度（仍在上级伞下，额度单独算）" : "一级") + (r.isShareholder ? "" : "（本人没有购买股东）"));
     L.push(`伞下购买股东 ${r.pool} 个（不含其他一级）；去重 ${r.members} 个`);
     pushCut(L, r, tags);
     L.push(`总额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
     if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
-    L.push(`一级本身已报销：${fmtU(e.ownPaid)} U　一级本身可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
+    L.push(`${r.isExt ? "本地址" : "一级本身"}已报销：${fmtU(e.ownPaid)} U　${r.isExt ? "本地址" : "一级本身"}可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
     L.push(`全线已报销 ${fmtU(e.linePaid)} U · 全线剩余 ${fmtU(e.lineRemaining)} U`);
     pushPays(L, pays, r.addr);
   } else {
@@ -112,7 +125,7 @@ function report(r, tags, pays, data) {
 }
 
 function pushCut(L, r, tags) {
-  if (r.cutL1.length) L.push(`伞下另有看板一级 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
+  if (r.cutL1.length) L.push(`伞下另有一级 / 独立额度 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
   if (!r.cutTags.length) return;
   L.push(`客服已备注下级 ${r.cutTags.length} 个，共 ${r.cutTags.reduce((s, c) => s + c.count, 0)} 个股东：`);
   for (const c of r.cutTags.slice(0, 20)) {
@@ -142,11 +155,12 @@ export async function handleUpdate(update, ctx) {
   if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
 
   const { store } = ctx;
+  if (ctx.getNames) { try { NAMES = (await ctx.getNames()) || new Map(); } catch { NAMES = new Map(); } } else NAMES = new Map();
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);
   if (p.cmd === "yiji") {
     const data = await ctx.getData();
     if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
-    const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1") });
+    const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1"), extra: ctx.extra || EXTRA });
     const tags = await loadAll(store, "tag:");
     const L = ledger(idx, tags, await loadAll(store, "pay:"));
     const tops = [...L.values()].filter((e) => e.isL1);
@@ -169,7 +183,7 @@ export async function handleUpdate(update, ctx) {
 
   const data = await ctx.getData();
   if (!data || !data.sh) return reply("链上数据暂时读取失败，请稍后再试。");
-  const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1") });
+  const idx = buildIndex(data, ctx.level1 || LEVEL1, { l1NeedShareholder: !(ctx.env && ctx.env.L1_NO_SHAREHOLDER === "1"), extra: ctx.extra || EXTRA });
   const tags = await loadAll(store, "tag:");
   const pays = await loadAll(store, "pay:");
   const view = () => report(assess(idx, addr, tags, pays), tags, pays, data);
@@ -179,7 +193,7 @@ export async function handleUpdate(update, ctx) {
 
   if (p.cmd === "bz") {
     const name = rest.join(" ").slice(0, 40);
-    if (r.isL1) return reply("这是一级地址，不用备注。\n\n" + view());
+    if (r.isL1) return reply((r.isExt ? "这是独立额度地址" : "这是一级地址") + "，不用备注。\n\n" + view());
     if (!r.isShareholder || r.isRoot || !r.top) return reply("未备注。\n" + view());
     if (!r.tag && !name) return reply(`请在地址后面写名称：@机器人 ${addr} 名称`);
     if (!r.tag && !r.qualified) return reply("未备注：不合格。\n" + view());

@@ -26,6 +26,21 @@ export class MealStore extends DurableObject {
     }
   }
 
+  // 看板备注（只读）：经服务绑定调主机器人 cf-tgagnes 的 NotesReader（它用自己的密钥代读），本 Worker 不放密钥。
+  // 用来在群里显示一级 / 独立额度的名字；读失败时只显示地址。
+  async getNames() {
+    if (this.names && Date.now() - this.names.t < 10 * 60_000) return this.names.m;
+    if (!this.env.NOTES || typeof this.env.NOTES.notes !== "function") return new Map();
+    try {
+      const m = new Map(Object.entries((await this.env.NOTES.notes()) || {}));
+      this.names = { t: Date.now(), m };
+      return m;
+    } catch (e) {
+      console.log("notes error", String(e));
+      return this.names ? this.names.m : new Map();
+    }
+  }
+
   async botUsername() {
     if (this.username) return this.username;
     try {
@@ -51,6 +66,7 @@ export class MealStore extends DurableObject {
     const run = () => handleUpdate(update, {
       store, env: this.env,
       getData: () => this.getData(),
+      getNames: () => this.getNames(),
       send: (t, m) => this.send(t, m),
       botUsername: () => this.botUsername(),
     }).catch((e) => console.log("handle error", e && e.stack || String(e)));

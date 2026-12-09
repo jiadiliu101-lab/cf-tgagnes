@@ -17,3 +17,9 @@ class_name = "MealStore"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MealStore"]
+
+# 看板备注（只读）：主机器人 cf-tgagnes 的 NotesReader 入口，不需要密钥
+[[services]]
+binding = "NOTES"
+service = "cf-tgagnes"
+entrypoint = "NotesReader"
