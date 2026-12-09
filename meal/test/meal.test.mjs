@@ -27,14 +27,14 @@ function makeCtx(env = { ALLOWED_CHATS: "-100" }) {
     delete: async (k) => m.delete(k),
     list: async ({ prefix }) => new Map([...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])),
   };
-  return { m, sent, ctx: { store, env, level1: L1, getData: async () => data(), send: async (t) => sent.push(t), now: () => NOW, botUsername: async () => "meal_bot" } };
+  return { m, sent, ctx: { store, env, level1: L1, extra: [], getData: async () => data(), send: async (t) => sent.push(t), now: () => NOW, botUsername: async () => "meal_bot" } };
 }
 const msg = (text, chat = -100) => ({ message: { message_id: 1, text, chat: { id: chat, type: chat > 0 ? "private" : "supergroup" }, from: { id: 9, first_name: "客服" } } });
 const say = async (c, t) => { await handleUpdate(msg(t), c.ctx); return c.sent.at(-1); };
 
-test("一级名单：222 个、小写、无重复", () => {
-  assert.equal(LEVEL1.length, 222);
-  assert.equal(new Set(LEVEL1).size, 222);
+test("一级名单：221 个、小写、无重复", () => {
+  assert.equal(LEVEL1.length, 221);
+  assert.equal(new Set(LEVEL1).size, 221);
   assert.ok(LEVEL1.every((a) => /^0x[0-9a-f]{40}$/.test(a)));
 });
 
@@ -113,4 +113,30 @@ test("上级可用额度不够时不能备注", async () => {
   const c = makeCtx();
   await say(c, "/bx " + A(2) + " 1500");
   assert.match(await say(c, "/bz " + A(4) + " 老王"), /上级可用额度不够分 1 档/);
+});
+
+test("独立额度地址：不截断上级一级，自己单独按一级公式算额度", () => {
+  const plain = buildIndex(data(), L1);
+  const idx = buildIndex(data(), L1, { extra: [A(4)] });
+  assert.equal(area(idx, A(2), idx.l1).count, area(plain, A(2), plain.l1).count); // 一级 A 伞下不变
+  const L = ledger(idx, new Map(), new Map());
+  assert.equal(L.get(A(2)).total, ledger(plain, new Map(), new Map()).get(A(2)).total);
+  assert.equal(L.get(A(4)).isExt, true);
+  assert.equal(L.get(A(4)).total, 1000); // C1..C5 = 5 个股东 = 1 档
+  assert.equal(L.get(A(4)).parent, null);
+});
+
+test("独立额度地址：群里查询显示独立额度，备注提示不用备注", async () => {
+  const c = makeCtx();
+  c.ctx.extra = [A(4)];
+  const out = await say(c, "/cha " + A(4));
+  assert.match(out, /独立额度（不脱离上级，单独算额度）/);
+  assert.match(out, /1,000 U/);
+  assert.match(await say(c, "/bz " + A(4) + " 张三"), /这是独立额度地址，不用备注/);
+});
+
+test("独立额度名单：杭州社区在独立额度里，不在一级名单里", async () => {
+  const { EXTRA } = await import("../src/level1.mjs");
+  assert.ok(EXTRA.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
+  assert.ok(!LEVEL1.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
 });

@@ -41,7 +41,9 @@ export function buildIndex(data, level1 = [], opts = {}) {
   }
   const root = data && data.root ? norm(data.root) : null;
   const l1 = new Set(level1.map(norm).filter((a) => a !== root));
-  return { sh, up, kids, root, l1, l1NeedShareholder: opts.l1NeedShareholder !== false };
+  // 独立额度地址：不截断上级一级的伞下，只是自己单独按一级公式算额度
+  const ext = new Set((opts.extra || []).map(norm).filter((a) => a !== root && !l1.has(a)));
+  return { sh, up, kids, root, l1, ext, l1NeedShareholder: opts.l1NeedShareholder !== false };
 }
 
 const isSh = (idx, a) => !!idx.sh[a];
@@ -70,10 +72,12 @@ export function topL1(idx, a) {
   return null;
 }
 
-/** 往上最近的备注或一级（不含本人）。 */
+const isExt = (idx, a) => !!(idx.ext && idx.ext.has(a));
+
+/** 往上最近的备注、独立额度地址或一级（不含本人）。 */
 export function parentNode(idx, a, tags) {
   let p = idx.up[a], g = 0;
-  while (p && g++ < 100000) { if (idx.l1.has(p) || tags.has(p)) return p; p = idx.up[p]; }
+  while (p && g++ < 100000) { if (idx.l1.has(p) || isExt(idx, p) || tags.has(p)) return p; p = idx.up[p]; }
   return null;
 }
 
@@ -92,6 +96,10 @@ export function ledger(idx, tags, pays) {
   for (const a of idx.l1) {
     const total = l1Total(idx, a);
     L.set(a, { addr: a, isL1: true, tiers: total / TIER_USABLE, total, parent: null, children: [], ownPaid: paid(a) });
+  }
+  for (const a of idx.ext || []) {
+    const total = l1Total(idx, a);
+    L.set(a, { addr: a, isL1: true, isExt: true, tiers: total / TIER_USABLE, total, parent: null, children: [], ownPaid: paid(a) });
   }
   for (const [a, t] of tags) {
     if (L.has(a)) continue;
@@ -112,11 +120,11 @@ export function ledger(idx, tags, pays) {
 /** 查询 / 备注前的考核。 */
 export function assess(idx, x, tags, pays) {
   x = norm(x);
-  const out = { addr: x, isRoot: !!idx.root && x === idx.root, isShareholder: isSh(idx, x), isL1: idx.l1.has(x), tag: tags.get(x) || null };
+  const out = { addr: x, isRoot: !!idx.root && x === idx.root, isShareholder: isSh(idx, x), isL1: idx.l1.has(x) || isExt(idx, x), isExt: isExt(idx, x), tag: tags.get(x) || null };
   out.ledger = ledger(idx, tags, pays);
   out.top = out.isL1 ? x : topL1(idx, x);
   out.parent = out.isL1 ? null : parentNode(idx, x, tags);
-  const stop = new Set([...idx.l1, ...tags.keys()]);
+  const stop = new Set([...idx.l1, ...(idx.ext || []), ...tags.keys()]);
   const d = area(idx, x, stop);
   out.pool = area(idx, x, idx.l1).count; // 伞下股东（遇其他一级截断）
   out.members = d.count; // 去重（再扣已备注下级）
