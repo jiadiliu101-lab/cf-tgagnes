@@ -26,19 +26,13 @@ export class MealStore extends DurableObject {
     }
   }
 
-  // 看板备注（只读）：用来在群里显示一级 / 独立额度的名字。没配 NOTES_TOKEN 或读失败时只显示地址。
+  // 看板备注（只读）：经服务绑定调主机器人 cf-tgagnes 的 NotesReader（它用自己的密钥代读），本 Worker 不放密钥。
+  // 用来在群里显示一级 / 独立额度的名字；读失败时只显示地址。
   async getNames() {
     if (this.names && Date.now() - this.names.t < 10 * 60_000) return this.names.m;
-    if (!this.env.NOTES_TOKEN || !this.env.NOTES_URL) return new Map();
+    if (!this.env.NOTES || typeof this.env.NOTES.notes !== "function") return new Map();
     try {
-      const r = await fetch(this.env.NOTES_URL, { headers: { "X-Pipeline-Token": this.env.NOTES_TOKEN } });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
-      const m = new Map();
-      for (const [k, v] of Object.entries((j && j.notes) || {})) {
-        const n = String((v && typeof v === "object" ? v.note : v) || "").trim();
-        if (n) m.set(k.toLowerCase(), n.slice(0, 40));
-      }
+      const m = new Map(Object.entries((await this.env.NOTES.notes()) || {}));
       this.names = { t: Date.now(), m };
       return m;
     } catch (e) {

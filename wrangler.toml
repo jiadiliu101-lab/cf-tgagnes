@@ -1,5 +1,5 @@
 name = "cf-tgagnes"
-main = "src/index.js"
+main = "src/worker.js"
 compatibility_date = "2026-11-12"
 account_id = "7561b56d30e5676bcb41c4ac059bcd55"
 workers_dev = true

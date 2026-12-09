@@ -23,8 +23,6 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
       MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
-      # 看板备注只读密钥（= 看板仓库的 RPC_PIPELINE_TOKEN，用户自己填）；没填时群里只显示地址
-      MEAL_NOTES_TOKEN: ${{ secrets.MEAL_NOTES_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,7 +38,6 @@ jobs:
         run: |
           printf %s "$MEAL_TOKEN" | npx --yes wrangler@4 secret put TG_BOT_TOKEN
           printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
-          if [ -n "$MEAL_NOTES_TOKEN" ]; then printf %s "$MEAL_NOTES_TOKEN" | npx --yes wrangler@4 secret put NOTES_TOKEN; else echo "没有 MEAL_NOTES_TOKEN：群里一级只显示地址"; fi
       - name: 设置 Webhook 和命令菜单
         run: |
           SECRET=$(printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48)
