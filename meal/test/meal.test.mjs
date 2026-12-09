@@ -132,7 +132,7 @@ test("独立额度地址：群里查询显示独立额度，备注提示不用�
   const out = await say(c, "/cha " + A(4));
   assert.match(out, /所在伞下：一级 「薛总」0x0+2\n（独立额度：这条线的股东已从该一级的额度里扣出）/);
   assert.match(await say(c, "/cha " + A(51)), /所在伞下：一级 「薛总」0x0+2 › 独立额度 0x0+4/);
-  assert.match(out, /独立额度（不脱离上级，单独算额度）/);
+  assert.match(out, /独立额度（仍在上级伞下，额度单独算）/);
   assert.match(out, /1,000 U/);
   assert.match(await say(c, "/bz " + A(4) + " 张三"), /这是独立额度地址，不用备注/);
 });

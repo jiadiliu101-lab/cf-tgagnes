@@ -86,12 +86,12 @@ function report(r, tags, pays, data) {
   pushLine(L, r);
   if (r.isL1) {
     const e = r.ledger.get(r.addr);
-    L.push((r.isExt ? "独立额度（不脱离上级，单独算额度）" : "一级") + (r.isShareholder ? "" : "（本人没有购买股东）"));
+    L.push((r.isExt ? "独立额度（仍在上级伞下，额度单独算）" : "一级") + (r.isShareholder ? "" : "（本人没有购买股东）"));
     L.push(`伞下购买股东 ${r.pool} 个（不含其他一级）；去重 ${r.members} 个`);
     pushCut(L, r, tags);
     L.push(`总额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
     if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);
-    L.push(`一级本身已报销：${fmtU(e.ownPaid)} U　一级本身可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
+    L.push(`${r.isExt ? "本地址" : "一级本身"}已报销：${fmtU(e.ownPaid)} U　${r.isExt ? "本地址" : "一级本身"}可用：${fmtU(Math.max(0, e.available))} U${e.available < 0 ? "　⚠️ 超额 " + fmtU(-e.available) + " U" : ""}`);
     L.push(`全线已报销 ${fmtU(e.linePaid)} U · 全线剩余 ${fmtU(e.lineRemaining)} U`);
     pushPays(L, pays, r.addr);
   } else {
