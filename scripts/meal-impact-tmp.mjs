@@ -1,7 +1,7 @@
 import { buildIndex, assess, area } from "../meal/src/rules.mjs";
 import { LEVEL1 } from "../meal/src/level1.mjs";
 const data = await (await fetch("https://tp-dashboard-aeg.pages.dev/all/meal.json")).json();
-const X = "0x2c50e10166716e1d7671c4efdb4cb20389feb2b4", P = "0xd0a4fc08bc84b8e129b1a443ca87efab78177681";
+const X = "0x2c50e10166716e1d7671c4efdb4cb20389feb2b4", P = "0x67da98ba1cf366375a2613a656c89c6d466fc1d9";
 const tags = new Map(), pays = new Map();
 for (const [name, list] of [["old", LEVEL1.filter(a => a !== X)], ["new", LEVEL1]]) {
   const idx = buildIndex(data, list);
