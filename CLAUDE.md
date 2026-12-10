@@ -46,6 +46,7 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 ## 看板刷新监控（2026-12-09 起，`src/dash-watch.mjs`）
 - 看板刷新任务每轮结束写心跳（看板 `/api/refresh-status`，`lib/refresh-status.mjs`，只有正式站 main 写）。机器人每 10 分钟读一次，由 @Chat_061bot 私聊主人：连续 2 次刷新失败；或超过「2 个刷新间隔 + 15 分钟」没有成功（白天 35 分钟、北京 01–03 点 75 分钟、03–10 点 135 分钟）；或心跳接口连续 2 次读不到。
 - 每次故障只提醒一次（`dashwatch:state`），恢复后发「已恢复」。起因：12-09 14:50 起 Pages 文件数超限，看板停了近 4 小时没人知道。
+- 接近部署限额（12-11 起）：心跳里的 `limitWarn`（看板部署前量到文件数 ≥ 18,000 或单个文件 ≥ 20M）不为空就私聊主人一次；同一批文件不重复提醒（`limitKey` 只看文件名），提示消失后再出现才再提醒。
 
 ## 业绩播报机器人（2026-12-09 起，独立 Worker `tp-report-bot`，代码在 `report/`）
 - 用户新建的机器人，Token 在仓库密钥 `REPORT_TG_BOT_TOKEN`（用户自己填）；main 上 `report/**` 改动由 `deploy-report.yml` 自动部署并设 webhook。
