@@ -4,6 +4,8 @@
 //   · 太久没有成功刷新（刷新根本没跑起来，比如 GitHub / Cloudflare 出问题）：超过「2 个刷新间隔 + 15 分钟」；或
 //   · 心跳接口连续 2 次读不到（看板网站打不开）。
 // 每次故障只提醒一次；恢复后再发一条「已恢复」。
+// 另外（2026-12-11 用户要求「预防再撞上限」）：心跳里的 limitWarn（部署前量到文件数 / 单个文件接近 Cloudflare Pages 限额）
+// 不为空就私聊主人一次；同一批文件不重复提醒，提示消失后再出现才再提醒。
 export const STATE_KEY = "dashwatch:state";
 export const STATUS_PATH = "/api/refresh-status";
 
@@ -36,6 +38,12 @@ export function renderAlert(st, reason) {
   return L.join("\n");
 }
 
+/** 「接近限额」提示的去重键：只看是哪些文件 / 文件数，不看大小（大小每轮都在变）。 */
+export const limitKey = w => (w ? String(w).split("；").map(p => p.trim().split(" ")[0]).filter(Boolean).sort().join(",") : "");
+export function renderLimit(w) {
+  return ["⚠️ 看板部署快到 Cloudflare 上限", String(w).slice(0, 300), "现在还能正常更新，到上限后部署会失败、数据停更。请让 Claude 处理。"].join("\n");
+}
+
 /** deps: { lock:{get,put}, send(text), readStatus() → 心跳对象（读不到时抛错）, now? } */
 export async function runDashWatch(deps) {
   const now = deps.now || Math.floor(Date.now() / 1000);
@@ -52,6 +60,13 @@ export async function runDashWatch(deps) {
   } else if (!j.bad && state.alerted && st) {
     const r = await deps.send(`✅ 看板刷新已恢复\n最新一次成功：北京 ${bjTime(st.lastOkAt)}`);
     if (r && r.ok) { state.alerted = false; sent = "recovered"; }
+  }
+  if (st && typeof st.limitWarn === "string") {
+    const k = limitKey(st.limitWarn);
+    if (k && k !== state.limitKey) {
+      const r = await deps.send(renderLimit(st.limitWarn));
+      if (r && r.ok) { state.limitKey = k; sent = sent ? sent + "+limit" : "limit"; }
+    } else if (!k && state.limitKey) state.limitKey = "";
   }
   await deps.lock.put(STATE_KEY, JSON.stringify(state));
   return { bad: j.bad, reason: j.reason || null, sent, failStreak: st && st.failStreak, lastOkAt: st && st.lastOkAt };

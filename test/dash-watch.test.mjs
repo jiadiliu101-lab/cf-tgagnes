@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runDashWatch, judge, intervalMin, staleLimitMin } from "../src/dash-watch.mjs";
+import { runDashWatch, judge, intervalMin, staleLimitMin, limitKey } from "../src/dash-watch.mjs";
 
 const T = s => Math.floor(Date.parse(s) / 1000);
 const mem = () => { const m = new Map(); return { get: async k => m.get(k), put: async (k, v) => m.set(k, v) }; };
@@ -37,4 +37,23 @@ test("每次故障只提醒一次，恢复后发「已恢复」", async () => {
   assert.equal((await runDashWatch(deps(ok + 2500))).sent, "recovered");
   assert.match(sent[1], /已恢复/);
   assert.equal(sent.length, 2);
+});
+
+test("接近部署限额：同一批文件只提醒一次，消失后再出现才再提醒", async () => {
+  const lock = mem(), sent = [];
+  const ok = T("2026-12-11T14:50:00+08:00");
+  let st = { lastOkAt: ok, failStreak: 0, limitWarn: "all/exports/tp_dashboard.xlsx 20.4M（单个文件上限 25M）" };
+  const deps = now => ({ lock, now, readStatus: async () => st, send: async t => { sent.push(t); return { ok: true }; } });
+  assert.equal((await runDashWatch(deps(ok + 60))).sent, "limit");
+  assert.match(sent[0], /快到 Cloudflare 上限[\s\S]*tp_dashboard\.xlsx 20\.4M/);
+  st = { ...st, limitWarn: "all/exports/tp_dashboard.xlsx 20.9M（单个文件上限 25M）" };
+  assert.equal((await runDashWatch(deps(ok + 600))).sent, null, "same file, bigger size -> no repeat");
+  st = { ...st, limitWarn: undefined };
+  assert.equal((await runDashWatch(deps(ok + 900))).sent, null, "not measured this round -> keep quiet");
+  st = { ...st, limitWarn: "" };
+  assert.equal((await runDashWatch(deps(ok + 1200))).sent, null);
+  st = { ...st, limitWarn: "文件数 18200（上限 20000）" };
+  assert.equal((await runDashWatch(deps(ok + 1800))).sent, "limit");
+  assert.equal(sent.length, 2);
+  assert.equal(limitKey("a 1M；b 2M"), "a,b");
 });
