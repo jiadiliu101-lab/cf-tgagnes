@@ -21,6 +21,10 @@ jobs:
         run: node --test report/test/report.test.mjs
       - name: 看板问答机器人测试
         run: node --test qa/test/qa.test.mjs
+      - name: 餐补机器人测试
+        run: cd meal && node --test test/meal.test.mjs
+      - name: 真实数据核对（餐补推荐数据：重复键、推荐人冲突、自推、成环、归属自检；有异常只提示，不让检查失败）
+        run: cd meal && node scripts/check-data.mjs || echo "::warning::餐补推荐数据有异常，详见上面的输出"
       - name: 真实数据核对（看板问答数字 = 看板汇总；看板没上线 qa-stats.json 时跳过）
         run: node qa/scripts/check-live.mjs
       - name: 真实数据核对（按时间段查业绩 = 看板日结全站当天总业绩）
