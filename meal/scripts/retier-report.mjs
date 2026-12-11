@@ -25,4 +25,11 @@ for (const a of cases) {
   else if (l) lines.push(`一级 ${a}：全线 ${l.lineCount} 人 ${l.tiers} 档 ${fmtU(l.total)} U · 划拨 ${fmtU(l.oldAllocated)} → ${fmtU(l.newAllocated)} U · 可用 ${fmtU(l.oldAvailable)} → ${fmtU(l.newAvailable)} U`);
   else lines.push(`${a}：不在清单里`);
 }
+// --rows：逐行列出（日志是公开的，所以只放缩写地址、档数、人数和是否负余额，不放名字和金额；完整清单看 Telegram 里的 CSV）
+if (rest.includes("--rows")) {
+  const sa = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "—");
+  for (const r of plan.rows) lines.push(`社区 ${sa(r.addr)}（一级 ${sa(r.l1)}）：${r.from} → ${r.to} 档 · 自身归属 ${r.selfCount} 人（${r.isShareholder ? "支点是股东" : "支点不是股东"}）→ ${r.ownTiers} 档 + 下级 ${r.childNew} 档 · ${r.negative ? "调整后负余额" : "余额不为负"}${r.note ? " · " + r.note : ""}`);
+  for (const r of plan.l1Rows.filter((x) => x.oldAllocated || x.newAllocated)) lines.push(`一级 ${sa(r.addr)}：全线 ${r.lineCount} 人 ${r.tiers} 档 · 划给下级 ${r.oldAllocated / 1000} → ${r.newAllocated / 1000} 档 · ${r.negative ? "调整后负余额" : "余额不为负"}`);
+  for (const t of plan.l1Tags) lines.push(`一级上的群备注 ${sa(t.addr)}：备注 ${t.noted} 档，新规则一级 ${t.ruleTiers ?? "—"} 档（不参与计算）`);
+}
 console.log(lines.filter(Boolean).join("\n"));
