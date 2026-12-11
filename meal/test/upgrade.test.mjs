@@ -570,6 +570,12 @@ test("调档流程：只能手动、主人运行、绑定审批环境；执行�
   assert.match(y, /environment: production-meal/);
   assert.match(y, /GITHUB_ACTOR" != "\$GITHUB_REPOSITORY_OWNER/);
   assert.match(y, /confirm 要填「调档」/);
+  // checkout 之前的步骤不能用默认的 meal 目录（那时目录还不存在）
+  for (const wf of ["meal-retier.yml", "deploy-meal.yml"]) {
+    const t = rd(".github/workflows/" + wf);
+    const first = t.split("steps:")[1].split("- uses: actions/checkout")[0];
+    if (/run:/.test(first) && /working-directory: meal/.test(t)) assert.match(first, /working-directory: \./, wf);
+  }
   const steps = y.split("- name: ");
   const iBackup = steps.findIndex((x) => x.startsWith("执行前备份")), iApply = steps.findIndex((x) => x.startsWith("执行调档"));
   assert.ok(iBackup > 0 && iBackup < iApply);
