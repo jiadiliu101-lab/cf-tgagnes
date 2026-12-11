@@ -2,6 +2,7 @@
 // Telegram webhook → Worker 校验密钥 → 唯一的 Durable Object（MealStore）逐条处理，标记/报销不会并发冲突。
 import { DurableObject } from "cloudflare:workers";
 import { handleUpdate } from "./bot.mjs";
+import { handleAdmin } from "./backup.mjs";
 
 const DATA_TTL_MS = 60_000;
 
@@ -61,8 +62,15 @@ export class MealStore extends DurableObject {
   }
 
   async fetch(request) {
-    const update = await request.json();
     const store = this.ctx.storage;
+    // 管理接口（备份 / 校验 / 恢复）：同样排队，和群消息不并发。没设 ADMIN_KEY 时一律 403。
+    if (new URL(request.url).pathname.startsWith("/admin/")) {
+      const p = this.queue.then(() => handleAdmin(request, { store, env: this.env, storage: store, abort: (r) => this.ctx.abort(r) }))
+        .catch((e) => new Response(JSON.stringify({ error: String(e && e.message || e) }), { status: 500 }));
+      this.queue = p.then(() => {}, () => {});
+      return p;
+    }
+    const update = await request.json();
     const run = () => handleUpdate(update, {
       store, env: this.env,
       getData: () => this.getData(),
@@ -85,6 +93,11 @@ export default {
       if (!env.WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) return new Response("forbidden", { status: 403 });
       const stub = env.MEAL.get(env.MEAL.idFromName("main"));
       return stub.fetch("https://meal/update", { method: "POST", body: await request.text() });
+    }
+    if (url.pathname.startsWith("/admin/")) {
+      // 备份 / 恢复管理接口：原样转给唯一的 Durable Object（鉴权在 DO 里做）
+      const stub = env.MEAL.get(env.MEAL.idFromName("main"));
+      return stub.fetch(new Request("https://meal" + url.pathname + url.search, request));
     }
     return new Response("tp-meal-bot ok");
   },

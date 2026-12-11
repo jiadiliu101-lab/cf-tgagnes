@@ -142,3 +142,65 @@ test("独立额度名单：杭州社区在独立额度里，不在一级名单�
   assert.ok(EXTRA.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
   assert.ok(!LEVEL1.includes("0x2c50e10166716e1d7671c4efdb4cb20389feb2b4"));
 });
+
+import { exportStore, verifyBackup, restoreStore, handleAdmin, summarize } from "../src/backup.mjs";
+
+// ───────────────────────── Durable Object 备份 / 恢复演练 ─────────────────────────
+function memStore(init = []) {
+  const m = new Map(init.map(([k, v]) => [k, structuredClone(v)]));
+  return { m, get: async (k) => structuredClone(m.get(k)), put: async (k, v) => { m.set(k, structuredClone(v)); }, delete: async (k) => m.delete(k), list: async ({ prefix = "" } = {}) => new Map([...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])) };
+}
+const PROD_LIKE = [
+  ["tag:" + A(3), { name: "三", tiers: 2, at: 1, byName: "甲", history: [{ at: 1, from: 0, to: 1 }, { at: 2, from: 1, to: 2 }] }],
+  ["tag:" + A(4), { name: "四", tiers: 1, at: 3, byName: "乙", history: [{ at: 3, from: 0, to: 1 }] }],
+  ["pay:" + A(3), [{ date: "2026-12-01", amt: 120.5, note: "午餐", at: 1, byName: "甲" }]],
+  ["pay:" + A(2), [{ date: "2026-12-02", amt: 80, note: "", at: 2, byName: "乙" }, { date: "2026-12-03", amt: 19.5, note: "x", at: 3, byName: "乙" }]],
+];
+
+test("备份：导出条数、金额、档数、历史，校验值能发现改动", async () => {
+  const b = await exportStore(memStore(PROD_LIKE));
+  assert.deepEqual(b.summary, { keys: 4, tagCount: 2, tiersTotal: 3, historyCount: 3, payKeys: 2, payCount: 3, payTotal: 220, otherKeys: 0 });
+  assert.equal((await verifyBackup(b)).ok, true);
+  const bad = structuredClone(b); bad.entries[0][1][0].amt = 999;
+  const v = await verifyBackup(bad);
+  assert.equal(v.ok, false);
+  assert.ok(v.problems.some((s) => /校验值不一致/.test(s)));
+});
+
+test("恢复演练：清空 / 改坏的测试存储能按备份恢复，默认只演练不写入", async () => {
+  const b = await exportStore(memStore(PROD_LIKE));
+  const broken = memStore(PROD_LIKE.slice(1));
+  await broken.put("pay:" + A(2), [{ date: "2026-12-02", amt: 1, at: 2 }]);
+  await broken.put("tag:" + A(9), { name: "新加的", tiers: 1 });
+  const dry = await restoreStore(broken, b);
+  assert.equal(dry.applied, false);
+  assert.deepEqual(dry.missing, ["tag:" + A(3)]);
+  assert.deepEqual(dry.changed, ["pay:" + A(2)]);
+  assert.deepEqual(dry.extra, ["tag:" + A(9)]);
+  assert.equal(broken.m.has("tag:" + A(3)), false); // 演练不写
+  const done = await restoreStore(broken, b, { apply: true });
+  assert.equal(done.ok, true);
+  assert.ok(broken.m.has("tag:" + A(9))); // 默认不删多出来的
+  const full = await restoreStore(broken, b, { apply: true, deleteExtra: true });
+  assert.equal(full.ok, true);
+  assert.deepEqual((await exportStore(broken)).checksum, b.checksum);
+  const empty = memStore();
+  assert.equal((await restoreStore(empty, b, { apply: true })).ok, true);
+  assert.deepEqual(summarize([...empty.m].sort()), b.summary);
+});
+
+test("管理接口：没设密钥 / 密钥不对拒绝；没开 ALLOW_RESTORE 不能写", async () => {
+  const store = memStore(PROD_LIKE);
+  const KEY = "k".repeat(40);
+  const req = (path, method = "GET", key = KEY, body) => new Request("https://meal" + path, { method, headers: { "x-admin-key": key }, body: body && JSON.stringify(body) });
+  assert.equal((await handleAdmin(req("/admin/backup"), { store, env: {} })).status, 403);
+  assert.equal((await handleAdmin(req("/admin/backup", "GET", "wrong"), { store, env: { ADMIN_KEY: KEY } })).status, 403);
+  const res = await handleAdmin(req("/admin/backup"), { store, env: { ADMIN_KEY: KEY } });
+  assert.equal(res.status, 200);
+  const b = await res.json();
+  assert.equal(b.summary.payTotal, 220);
+  assert.equal((await handleAdmin(req("/admin/restore?apply=1", "POST", KEY, b), { store, env: { ADMIN_KEY: KEY } })).status, 403);
+  const dry = await (await handleAdmin(req("/admin/restore", "POST", KEY, b), { store, env: { ADMIN_KEY: KEY } })).json();
+  assert.equal(dry.applied, false);
+  assert.equal((await handleAdmin(req("/admin/pitr?bookmark=x", "POST"), { store, env: { ADMIN_KEY: KEY } })).status, 403);
+});

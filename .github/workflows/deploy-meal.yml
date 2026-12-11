@@ -40,11 +40,12 @@ jobs:
           printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
       - name: 设置 Webhook 和命令菜单
         run: |
+          # 不丢弃排队中的群消息（drop_pending_updates=false）
           SECRET=$(printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48)
           URL="https://tp-meal-bot.jiadiliu101.workers.dev/tg"
           curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/setWebhook" \
             --data-urlencode "url=${URL}" --data-urlencode "secret_token=${SECRET}" \
-            --data-urlencode 'allowed_updates=["message"]' --data-urlencode "drop_pending_updates=true" | jq -c '{ok,description}'
+            --data-urlencode 'allowed_updates=["message"]' --data-urlencode "drop_pending_updates=false" | jq -c '{ok,description}'
           curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/setMyCommands" -H 'content-type: application/json' \
             -d "$(node -e 'import("./src/bot.mjs").then(m=>console.log(JSON.stringify({commands:m.COMMANDS.map(([command,description])=>({command,description}))})))')" | jq -c '{ok,description}'
           curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getWebhookInfo" | jq -c '.result | {url,pending_update_count,last_error_message}'
