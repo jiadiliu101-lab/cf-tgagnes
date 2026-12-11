@@ -48,6 +48,7 @@ const HELP = [
   "/scbz 地址 — 删除备注（没有报销、没有下级备注时；删除前的内容存档）",
   "/bxcx 12-05 — 某天全部报销；/bxcx 地址 — 某地址全部报销和撤回记录",
   "/duizhang — 账本对账（只读，不改账本）；/shuju — 数据源状态；/beifen — 备份状态",
+  "私聊：只开给机器人主人；查询照常，写操作只试算、不记账（只有群里真实记账）",
   "/tiaodang — 按新规则调档清单：每个社区当前档数、应得档数、已报销、调整后余额（只看，不改账本）",
   "",
   `规则：每满 ${PER_TIER} 个购买股东（${fmtU(TIER_TOTAL)} U）= 1 档，开放 20% = ${fmtU(TIER_USABLE)} U。`,
@@ -81,6 +82,7 @@ export function parseDate(s, nowSec) {
   return new Date(iso + "T00:00:00Z").toISOString().slice(0, 10) === iso ? iso : null;
 }
 
+const privateUsers = (env) => String((env && env.OWNER_ID) || "").split(/[,\s]+/).filter((x) => /^\d+$/.test(x));
 const allowedChats = (env) => String((env && env.ALLOWED_CHATS) || "").split(/[,\s]+/).filter(Boolean);
 const who = (f) => (f ? [f.first_name, f.last_name].filter(Boolean).join(" ") || f.username || String(f.id) : "—");
 
@@ -379,6 +381,24 @@ function withLock(store, fn) {
   return p;
 }
 
+/** 私聊用的试算存储：读的是真实账本，写只留在这次请求的内存里，请求结束就丢掉，不碰真实账本。 */
+export function dryStore(base) {
+  const over = new Map(), DEL = Symbol("del");
+  const cp = (v) => (v === undefined ? v : structuredClone(v));
+  return {
+    dry: true,
+    get: async (k) => (over.has(k) ? (over.get(k) === DEL ? undefined : cp(over.get(k))) : base.get(k)),
+    put: async (k, v) => { over.set(k, cp(v)); },
+    delete: async (k) => { over.set(k, DEL); return true; },
+    list: async (opt = {}) => {
+      const m = new Map(await base.list(opt));
+      const pre = (opt && opt.prefix) || "";
+      for (const [k, v] of over) if (k.startsWith(pre)) { if (v === DEL) m.delete(k); else m.set(k, cp(v)); }
+      return new Map([...m].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    },
+  };
+}
+
 /** Telegram 可能重发同一个 update（webhook 超时重试）：处理过的 update_id 直接忽略。返回 true = 重复。 */
 async function seenBefore(store, id) {
   if (typeof id !== "number") return false;
@@ -397,17 +417,28 @@ export function handleUpdate(update, ctx) {
 async function handle(update, ctx) {
   const msg = update && update.message;
   if (!msg || !msg.text) return null;
-  if (!msg.chat || msg.chat.type === "private") return null; // 不接受私聊
+  if (!msg.chat) return null;
+  const isPrivate = msg.chat.type === "private";
   const p = parseCommand(msg.text, ctx.botUsername ? await ctx.botUsername() : null);
   if (!p || !ALL.has(p.cmd)) return null;
   const chatId = String(msg.chat.id);
-  const reply = async (t) => { t = fit(t); await ctx.send(t, msg); return t; };
+  const dry = isPrivate && WRITES.has(p.cmd);
+  const reply = async (t) => { t = fit((dry ? "【试算，未记账】\n" : "") + t); await ctx.send(t, msg); return t; };
 
-  if (p.cmd === "qunhao") return reply(`本群 ID：${chatId}`);
-  if (!allowedChats(ctx.env).includes(chatId)) return reply("本群未开通。把 /qunhao 显示的群 ID 发给管理员开通。");
-  if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
+  if (isPrivate) {
+    // 12-12 用户要求：只有机器人主人（wrangler.toml 的 OWNER_ID，和本仓库其他机器人一样）能私聊触发，别人私聊没有反应。
+    // 只有群里真实记账：私聊里的备注、升档、报销、撤回、删除备注只试算，不写账本。
+    const uid = msg.from && msg.from.id != null ? String(msg.from.id) : "";
+    if (!uid || !privateUsers(ctx.env).includes(uid)) return null;
+    if (p.cmd === "qunhao") return reply(`这是私聊。你的 Telegram ID：${uid}`);
+    if (p.cmd === "help" || p.cmd === "start") return reply(HELP + "\n\n私聊已开通：查询和群里一样；备注、报销等写操作只试算，不记账。");
+  } else {
+    if (p.cmd === "qunhao") return reply(`本群 ID：${chatId}` + (msg.from && msg.from.id != null ? `\n你的 Telegram ID：${msg.from.id}` : ""));
+    if (!allowedChats(ctx.env).includes(chatId)) return reply("本群未开通。把 /qunhao 显示的群 ID 发给管理员开通。");
+    if (p.cmd === "help" || p.cmd === "start") return reply(HELP);
+  }
 
-  const { store } = ctx;
+  const store = isPrivate ? dryStore(ctx.store) : ctx.store; // 私聊一律不落账
   if (await seenBefore(store, update.update_id)) return null;
   if (ctx.getNames) { try { NAMES = (await ctx.getNames()) || new Map(); } catch { NAMES = new Map(); } } else NAMES = new Map();
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);

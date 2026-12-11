@@ -11,6 +11,8 @@ MEAL_DATA_URL = "https://tp-dashboard-aeg.pages.dev/all/meal.json"
 ALLOWED_CHATS = "-1005679561445"
 # 运行环境标记：备份文件会带上它，恢复时禁止把测试环境的备份写进生产。
 MEAL_ENV = "production"
+# 机器人主人的 Telegram ID（和 qa / report 一样）。只有主人能私聊机器人；私聊查询照常，写操作只试算不记账。
+OWNER_ID = "6911005579"
 # 看板数据超过多少分钟没更新就转只读（备注、升档、报销暂停，查询照常）。看板夜里 30 分钟刷新一次。
 MEAL_MAX_STALE_MIN = "1440"
 # 数据源异常 / 自动备份失败时提醒到哪个群（可选，填群 ID；不填只写日志）。
