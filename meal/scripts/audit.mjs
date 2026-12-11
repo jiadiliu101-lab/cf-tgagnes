@@ -9,7 +9,7 @@
 // 退出码：0 正常；1 发现 ❌ 级异常；2 参数或数据错误。
 import { readFileSync, writeFileSync } from "node:fs";
 import { buildIndex, ledger, assess, fmtU, norm, isAddr, PER_TIER } from "../src/rules.mjs";
-import { LEVEL1, EXTRA } from "../src/level1.mjs";
+import { LEVEL1 as LEVEL1_ALL, EXTRA as EXTRA_ALL, offSetFrom, activeFrom } from "../src/level1.mjs";
 import { audit, auditLines, compareRules, compareLines } from "../src/audit.mjs";
 import { verifyBackup } from "../src/backup.mjs";
 
@@ -23,10 +23,12 @@ const read = async (s) => JSON.parse(/^https?:\/\//.test(s) ? await (await fetch
 const data = await read(src);
 
 const tags = new Map(), pays = new Map(), revs = new Map();
+let off = new Set();
 if (opt("--backup")) {
   const b = await read(opt("--backup"));
   const v = await verifyBackup(b);
   if (!v.ok) { console.error("备份文件校验不通过：\n" + v.problems.join("\n")); process.exit(2); }
+  off = offSetFrom(b.entries); // 账本里取消了的一级不算
   for (const [k, val] of b.entries) {
     if (k.startsWith("tag:")) tags.set(k.slice(4), val);
     else if (k.startsWith("pay:")) pays.set(k.slice(4), val);
@@ -35,6 +37,7 @@ if (opt("--backup")) {
   console.log(`备份：${b.exportedAt} · 校验值 ${b.checksum} · 备注 ${b.summary.tagCount} 条 · 报销 ${b.summary.payCount} 笔`);
 }
 
+const { level1: LEVEL1, extra: EXTRA } = activeFrom(off, LEVEL1_ALL, EXTRA_ALL);
 const idx = buildIndex(data, LEVEL1, { extra: EXTRA });
 const res = audit(idx, tags, pays, revs, { level1: LEVEL1, extra: EXTRA });
 const cmp = compareRules(data, tags, pays, { level1: LEVEL1, extra: EXTRA });

@@ -229,3 +229,18 @@ export const LEVEL1 = [
 export const EXTRA = [
   "0x2c50e10166716e1d7671c4efdb4cb20389feb2b4", // 杭州社区（天意线），合格达标
 ];
+
+// 取消 / 恢复一级额度（12-12 用户要求，只有机器人主人能在群里执行）：账本里 l1off:<地址> = { off, history }。
+// off 为 true 的地址不再当一级 / 独立额度，它的股东算回上级一级，下面的社区改由上级划拨。不删除名单，恢复后照原样。
+export const OFF_PREFIX = "l1off:";
+export function offSetFrom(entries) {
+  const off = new Set();
+  for (const [k, v] of entries) if (String(k).startsWith(OFF_PREFIX) && v && v.off) off.add(String(k).slice(OFF_PREFIX.length));
+  return off;
+}
+export function activeFrom(off, level1 = LEVEL1, extra = EXTRA) {
+  return { level1: level1.filter((a) => !off.has(a)), extra: extra.filter((a) => !off.has(a)), off };
+}
+export async function activeLists(store, level1 = LEVEL1, extra = EXTRA) {
+  return activeFrom(offSetFrom(await store.list({ prefix: OFF_PREFIX })), level1, extra);
+}

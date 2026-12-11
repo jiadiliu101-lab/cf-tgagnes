@@ -6,8 +6,8 @@
 //   rev:<地址>    = 撤回事件 [{id, at, byName, byId, chatId, updateId, index, record: 被撤回的那笔原样}]（2026-12-12 起，只追加）
 //   deltag:<地址> = 删除备注存档 [{at, byName, byId, tag: 删除前的备注原样}]（只追加）
 //   sys:seen      = 最近处理过的 Telegram update_id（防重复处理）
-import { assess, ledger, buildIndex, diagLines, chainIssues, isAddr, norm, fmtU, bj, r2, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
-import { LEVEL1, EXTRA } from "./level1.mjs";
+import { assess, ledger, buildIndex, diagLines, chainIssues, topL1, isAddr, norm, fmtU, bj, r2, PER_TIER, TIER_TOTAL, TIER_USABLE } from "./rules.mjs";
+import { LEVEL1, EXTRA, OFF_PREFIX, offSetFrom, activeFrom } from "./level1.mjs";
 import { planRetier, retierBlocks } from "./retier.mjs";
 import { sourceState, sourceReport, validateData } from "./source.mjs";
 import { audit, auditLines } from "./audit.mjs";
@@ -32,8 +32,9 @@ export const COMMANDS = [
   ["beifen", "备份状态：当前账本条数、金额、校验值"],
   ["help", "使用说明"],
 ];
-const ALL = new Set([...COMMANDS.map(([c]) => c), "qunhao", "start"]);
-const WRITES = new Set(["bz", "bx", "chehui", "scbz"]);
+// qxyiji / hfyiji 只给机器人主人，不放进命令菜单
+const ALL = new Set([...COMMANDS.map(([c]) => c), "qunhao", "start", "qxyiji", "hfyiji"]);
+const WRITES = new Set(["bz", "bx", "chehui", "scbz", "qxyiji", "hfyiji"]);
 
 const HELP = [
   "餐补查询机器人",
@@ -49,6 +50,7 @@ const HELP = [
   "/bxcx 12-05 — 某天全部报销；/bxcx 地址 — 某地址全部报销和撤回记录",
   "/duizhang — 账本对账（只读，不改账本）；/shuju — 数据源状态；/beifen — 备份状态",
   "私聊：只开给机器人主人；查询照常，写操作只试算、不记账（只有群里真实记账）",
+  "（只限机器人主人）/qxyiji 地址 — 取消一级 / 独立额度，股东和额度算回上级一级；/hfyiji 地址 — 恢复",
   "/tiaodang — 按新规则调档清单：每个社区当前档数、应得档数、已报销、调整后余额（只看，不改账本）",
   "",
   `规则：每满 ${PER_TIER} 个购买股东（${fmtU(TIER_TOTAL)} U）= 1 档，开放 20% = ${fmtU(TIER_USABLE)} U。`,
@@ -449,7 +451,9 @@ async function handle(update, ctx) {
   if (ctx.getNames) { try { NAMES = (await ctx.getNames()) || new Map(); } catch { NAMES = new Map(); } } else NAMES = new Map();
   const now = ctx.now ? ctx.now() : Math.floor(Date.now() / 1000);
   const env = ctx.env || {};
-  const level1 = ctx.level1 || LEVEL1, extraList = ctx.extra || EXTRA;
+  const level1All = ctx.level1 || LEVEL1, extraAll = ctx.extra || EXTRA;
+  const offNow = offSetFrom(await store.list({ prefix: OFF_PREFIX }));
+  const { level1, extra: extraList } = activeFrom(offNow, level1All, extraAll); // 取消了的一级不算
   const mkIdx = (data) => buildIndex(data, level1, { extra: extraList }); // 一级不要求本人是股东（12-12 规则）
 
   const data = await ctx.getData();
@@ -480,6 +484,45 @@ async function handle(update, ctx) {
   const tags = await loadAll(store, "tag:");
   const pays = await loadAll(store, "pay:");
   const revs = await loadAll(store, "rev:");
+
+  if (p.cmd === "qxyiji" || p.cmd === "hfyiji") {
+    const cancel = p.cmd === "qxyiji";
+    const uid = msg.from && msg.from.id != null ? String(msg.from.id) : "";
+    if (!uid || !privateUsers(env).includes(uid)) return reply("只有机器人主人能取消 / 恢复一级额度。");
+    if (blockWrite) return reply("暂时不能改：" + blockWrite);
+    const a0 = p.args.split(/\s+/).find(isAddr);
+    if (!a0) return reply(`用法：/${p.cmd} 地址`);
+    const a = norm(a0);
+    if (!level1All.includes(a) && !extraAll.includes(a)) return reply(`${a} 不在一级 / 独立额度名单里，不用${cancel ? "取消" : "恢复"}。`);
+    const key = OFF_PREFIX + a;
+    const rec = (await store.get(key)) || { off: false, history: [] };
+    if (cancel && rec.off) return reply(`${a} 的一级额度已经取消过了。要恢复用 /hfyiji ${a}`);
+    if (!cancel && !rec.off) return reply(`${a} 现在就是一级 / 独立额度，不用恢复。`);
+    const paid = (pays.get(a) || []).reduce((t, x) => t + (Number(x.amt) || 0), 0);
+    if (cancel && (pays.get(a) || []).length) return reply(`${a} 名下有 ${(pays.get(a) || []).length} 笔报销共 ${fmtU(paid)} U。取消后这些报销没有地方挂，先不取消。要先撤回这些报销（/chehui），或者告诉管理员怎么处理。`);
+    const offAfter = new Set(offNow);
+    if (cancel) offAfter.add(a); else offAfter.delete(a);
+    const after = activeFrom(offAfter, level1All, extraAll);
+    const idxAfter = buildIndex(data, after.level1, { extra: after.extra });
+    const Lb = ledger(idx, tags, pays), La = ledger(idxAfter, tags, pays);
+    const upper = cancel ? topL1(idx, a) : topL1(idxAfter, a);
+    const tiersOfL = (L, x) => (x && L.get(x) ? L.get(x).tiers : 0);
+    const lineOfL = (L, x) => (x && L.get(x) ? L.get(x).lineCount : 0);
+    const by = who(msg.from), byId = msg.from ? msg.from.id : null, updateId = update.update_id ?? null;
+    const bookmark = !dry && ctx.bookmark ? await ctx.bookmark().catch(() => null) : null;
+    rec.off = cancel;
+    rec.history = [...(rec.history || []), { at: now, action: cancel ? "取消" : "恢复", byName: by, by: byId, chatId, updateId, bookmark,
+      upper, upperFrom: tiersOfL(Lb, upper), upperTo: tiersOfL(La, upper), selfFrom: tiersOfL(Lb, a), selfTo: tiersOfL(La, a) }];
+    await store.put(key, rec);
+    const lines = [
+      `${cancel ? "已取消" : "已恢复"}一级额度：${l1Label(a)}`,
+      cancel ? `本地址原来 ${tiersOfL(Lb, a)} 档（${fmtU(tiersOfL(Lb, a) * TIER_USABLE)} U），取消后不再单独算额度。` : `本地址恢复为一级：全线 ${lineOfL(La, a)} 个股东 → ${tiersOfL(La, a)} 档（${fmtU(tiersOfL(La, a) * TIER_USABLE)} U）。`,
+      upper ? `上级一级 ${l1Label(upper)}：全线 ${lineOfL(Lb, upper)} → ${lineOfL(La, upper)} 个股东，${tiersOfL(Lb, upper)} → ${tiersOfL(La, upper)} 档（${fmtU(tiersOfL(Lb, upper) * TIER_USABLE)} → ${fmtU(tiersOfL(La, upper) * TIER_USABLE)} U）` : "上面没有其他一级，股东不算给任何一级。",
+      cancel ? "它下面的社区备注改由上级一级划拨，备注和档数不变。" : "",
+      dry ? "" : `已写进账本历史，可以用 /${cancel ? "hfyiji" : "qxyiji"} ${a} 改回去。${bookmark ? "改动前的数据恢复点已记下。" : ""}`,
+    ];
+    return reply(lines.filter(Boolean).join("\n"));
+  }
 
   if (p.cmd === "duizhang") {
     const args = p.args.split(/\s+/).filter(Boolean);
