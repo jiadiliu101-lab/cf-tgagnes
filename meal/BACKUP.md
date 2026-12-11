@@ -4,6 +4,12 @@
 
 **代码回滚和数据恢复是两件事。** Git 回滚、`wrangler rollback` 只换代码，不会把数据还原；数据只能靠下面的备份文件或时间点恢复（PITR）。
 
+## 线上核对（2026-12-11，通过 Cloudflare 只读查看）
+
+- 餐补机器人跑在 Worker `tp-meal-bot`；线上代码和 main（c0c0807）一致，**没有** `/admin/*` 接口。
+- `MealStore` 由 `new_sqlite_classes` 创建，是 SQLite 型 Durable Object，支持 PITR；只有一个对象，名字 `main`。
+- 线上读取的数据地址 `MEAL_DATA_URL = https://tp-dashboard-aeg.pages.dev/all/meal.json`。
+
 ## 先说清楚 Cloudflare 能做什么（以官方文档为准，2026-12 核对）
 
 | 能力 | 现在的生产代码能不能用 | 说明 |
