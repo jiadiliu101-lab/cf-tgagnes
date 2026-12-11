@@ -48,6 +48,7 @@ jobs:
       CONFIRM: ${{ inputs.confirm }}
     steps:
       - name: 检查运行条件
+        working-directory: .
         run: |
           if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then echo "::error::只有仓库主人能运行"; exit 1; fi
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::只能在 main 上运行"; exit 1; fi
