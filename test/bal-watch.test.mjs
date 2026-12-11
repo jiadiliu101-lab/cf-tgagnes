@@ -67,3 +67,43 @@ test('提醒文本', () => {
   const t = renderAlert(W, { usdt: 1234.567, bnb: 0.0031 }, { usdt: false, bnb: true });
   assert.equal(t, '⚠️ 地址余额不足（BSC）\n0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873\nUSDT：1,234.57\nBNB：0.0031（低于 0.005）');
 });
+
+test('提醒带查到时间（北京）', () => {
+  const t = renderAlert(W, { usdt: 2.71, bnb: 0.003294 }, { usdt: true, bnb: true }, Date.UTC(2026, 11, 11, 8, 12));
+  assert.match(t, /USDT：2\.71（低于 200）\nBNB：0\.003294（低于 0\.005）\n查到时间：北京 12-11 16:12$/);
+});
+
+test('连续读不到：第 5 次私聊一次，读到后恢复，再连续失败再提醒', async () => {
+  const lock = memLock(); const sent = [];
+  let fail = true;
+  const deps = { lock, read: async () => { if (fail) throw new Error('rpc'); return { usdt: 500, bnb: 0.01 }; }, send: async t => { sent.push(t); return { ok: true }; } };
+  for (let i = 1; i <= 4; i++) assert.equal((await runBalWatch(deps))[0].fails, i);
+  assert.equal(sent.length, 0);
+  assert.equal((await runBalWatch(deps))[0].failAlertSent, true);
+  assert.match(sent[0], /读不到链上余额/); assert.match(sent[0], /已连续 5 次/);
+  await runBalWatch(deps); await runBalWatch(deps);
+  assert.equal(sent.length, 1); // 只提醒一次
+  fail = false;
+  assert.equal((await runBalWatch(deps))[0].skipped, 'ok');
+  assert.deepEqual(JSON.parse(lock.m.get('balwatch:state'))['0x0100fd03b9adf535f04a8fe95a8ffd4be8584873'], { usdt: false, bnb: false, fails: 0, failAlerted: false });
+  fail = true;
+  for (let i = 0; i < 5; i++) await runBalWatch(deps);
+  assert.equal(sent.length, 2);
+});
+
+test('读失败不影响已提醒状态：恢复后同一个低余额不重复提醒', async () => {
+  const lock = memLock(); const sent = [];
+  let mode = 'low';
+  const deps = { lock, read: async () => { if (mode === 'fail') throw new Error('rpc'); return { usdt: 2.71, bnb: 0.003 }; }, send: async t => { sent.push(t); return { ok: true }; } };
+  await runBalWatch(deps); assert.equal(sent.length, 1);
+  mode = 'fail'; await runBalWatch(deps); await runBalWatch(deps);
+  mode = 'low'; assert.equal((await runBalWatch(deps))[0].skipped, 'already-alerted');
+  assert.equal(sent.length, 1);
+});
+
+test('旧格式状态 {usdt,bnb} 照常认：已提醒的不重发', async () => {
+  const lock = memLock(); const sent = [];
+  await lock.put('balwatch:state', JSON.stringify({ '0x0100fd03b9adf535f04a8fe95a8ffd4be8584873': { usdt: true, bnb: true } }));
+  const r = await runBalWatch({ lock, read: async () => ({ usdt: 2.71, bnb: 0.003 }), send: async t => { sent.push(t); return { ok: true }; } });
+  assert.equal(r[0].skipped, 'already-alerted'); assert.equal(sent.length, 0);
+});

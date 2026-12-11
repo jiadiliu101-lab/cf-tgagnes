@@ -40,8 +40,9 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 只提醒一次：状态存在 store 的 `buywatch:state`；补回门槛以上后，下次再低于才再提醒。订单来自看板 `/v2/data-core.json`。
 
 ## 地址余额监控（2026-12-06 起，`src/bal-watch.mjs`）
-- 每 10 分钟查 BSC 上 `0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873`：USDT（`0x55d3…7955`）< 200（12-07 用户从 100 改为 200）或 BNB < 0.005 时，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。
-- 每项只提醒一次：状态存 `balwatch:state`；充回门槛以上后，下次再低于才再提醒。要加地址 / 改门槛改 `WATCHES`。
+- 查 BSC 上 `0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873`：USDT（`0x55d3…7955`）< 200（12-07 用户从 100 改为 200）或 BNB < 0.005 时，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人，消息带「查到时间（北京）」。
+- 2026-12-11 起每 2 分钟查一次，在 BotStore 的闹钟里单独跑（`balWatchTick`，`balwatch:nextAt` / `balwatch:lastRunAt`），不再和日报 / 求购 / 看板监控挤在同一次 10 分钟 cron 里；cron 只调 `/balwatch/arm` 确认闹钟还在（没排过或超过 10 分钟没跑就马上排）。只有闹钟会查余额 / 发提醒，所以不会重复发。
+- 每项只提醒一次：状态存 `balwatch:state`；充回门槛以上后，下次再低于才再提醒。连续 5 次读不到链上余额私聊一次「读不到」，读到后自动恢复。每个节点 5 秒超时。要加地址 / 改门槛改 `WATCHES`。
 
 ## 看板刷新监控（2026-12-09 起，`src/dash-watch.mjs`）
 - 看板刷新任务每轮结束写心跳（看板 `/api/refresh-status`，`lib/refresh-status.mjs`，只有正式站 main 写）。机器人每 10 分钟读一次，由 @Chat_061bot 私聊主人：连续 2 次刷新失败；或超过「2 个刷新间隔 + 15 分钟」没有成功（白天 35 分钟、北京 01–03 点 75 分钟、03–10 点 135 分钟）；或心跳接口连续 2 次读不到。

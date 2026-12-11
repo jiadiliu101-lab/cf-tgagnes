@@ -25,7 +25,7 @@ new_sqlite_classes = ["BotStore"]
 
 [triggers]
 # 每 10 分钟一次（一个 cron 表达式）：
-# - 求购补单提醒每次都查（src/tp-buy-watch.mjs）。
+# - 求购补单提醒每次都查（src/tp-buy-watch.mjs）；余额监控只确认 BotStore 闹钟还在，检查本身每 2 分钟在闹钟里跑（src/bal-watch.mjs）。
 # - 日报 / 结算推送只在 16:00、16:10、16:20 UTC（北京 00:00、00:10、00:20）跑，判断见 isDailyReportCron / isSettleCron。
 # 账号免费套餐总共 5 个 cron（本 Worker 用 1 个；tp-refresh-cron、wxlh-api 各 1 个）。
 crons = ["*/10 * * * *"]

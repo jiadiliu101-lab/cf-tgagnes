@@ -12,7 +12,7 @@ import { nvidiaGenerate, NVIDIA_SYSTEM, friendlyNvidiaError } from "./nvidia.js"
 import { tpRoute, handleTp } from "./tp.js";
 import { runDailyReportCron, storeLock, kvLock, sendMessageOnly, DEFAULT_CHAT_ID as TP_DEFAULT_CHAT_ID } from "./tp-daily-report.mjs";
 import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watch.mjs";
-import { runBalWatch, readBalances } from "./bal-watch.mjs";
+import { runBalWatch, readBalances, EVERY_MS as BAL_EVERY_MS } from "./bal-watch.mjs";
 import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
@@ -270,7 +270,7 @@ export default {
     if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
     ctx.waitUntil(runTpBuyWatch(env));
-    ctx.waitUntil(runTpBalWatch(env));
+    ctx.waitUntil(armTpBalWatch(env)); // 余额监控自己每 2 分钟跑（BotStore 闹钟），这里只确认闹钟还在
     ctx.waitUntil(runTpDashWatch(env));
   },
 };
@@ -295,6 +295,9 @@ export class BotStore {
       }
       if (path.startsWith("/tpq/")) {
         return json(await grantStore(this.ctx.storage, path, body));
+      }
+      if (path === "/balwatch/arm") {
+        return json(await this.armBalWatch());
       }
       if (path === "/hist/get") {
         const key = histKey(body.ns, body.chatId);
@@ -379,10 +382,15 @@ export class BotStore {
   }
 
   async alarm() {
-    await this.expireRelayJobs();
-    await this.pollJobs();
-    await this.tickDebates();
-    await this.scheduleNext();
+    const bal = this.balWatchTick(); // 和下面的任务并行，链上读慢时不拖住它们；自己吞掉错误
+    try {
+      await this.expireRelayJobs();
+      await this.pollJobs();
+      await this.tickDebates();
+    } finally {
+      await bal;
+      await this.scheduleNext();
+    }
   }
 
   async pollJobs() {
@@ -635,8 +643,42 @@ export class BotStore {
     return false;
   }
 
+  // 地址余额监控：每 2 分钟一次，单独在闹钟里跑。只有这里会查余额 / 发提醒，所以不会重复发。
+  async balWatchTick(force = false) {
+    const now = Date.now();
+    const nextAt = (await this.ctx.storage.get("balwatch:nextAt")) || 0;
+    if (!nextAt || (!force && now < nextAt - 1000)) return null;
+    await this.ctx.storage.put("balwatch:nextAt", now + BAL_EVERY_MS);
+    try {
+      const st = this.ctx.storage;
+      const lock = { get: async k => (await st.get(k)) ?? null, put: (k, v) => st.put(k, typeof v === "string" ? v : JSON.stringify(v)) };
+      const token = this.env.HOST_TG_BOT_TOKEN || this.env.TP_TG_BOT_TOKEN || "";
+      const chatId = this.env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+      const r = await runBalWatch({ lock, read: addr => readBalances(addr), send: text => sendMessageOnly(token, chatId, text) });
+      await st.put("balwatch:lastRunAt", now);
+      if (r.some(x => x.sent || x.error)) safeLog("bal-watch", JSON.stringify(r).slice(0, 200));
+      return r;
+    } catch (e) {
+      safeLog("bal-watch tick", e && e.message ? String(e.message).slice(0, 120) : "err");
+      return null;
+    }
+  }
+
+  // cron（每 10 分钟）调用：闹钟没开过、或超过 10 分钟没跑（闹钟丢了），就马上排一次。
+  async armBalWatch() {
+    const now = Date.now();
+    const nextAt = (await this.ctx.storage.get("balwatch:nextAt")) || 0;
+    const lastRunAt = (await this.ctx.storage.get("balwatch:lastRunAt")) || 0;
+    const stalled = !nextAt || now - Math.max(lastRunAt, nextAt - BAL_EVERY_MS) > 10 * 60 * 1000;
+    if (stalled) await this.ctx.storage.put("balwatch:nextAt", now);
+    await this.scheduleNext();
+    return { ok: true, rearmed: stalled, lastRunAt };
+  }
+
   async scheduleNext() {
     const times = [];
+    const balAt = await this.ctx.storage.get("balwatch:nextAt");
+    if (balAt) times.push(balAt);
     const jobs = (await this.ctx.storage.get("jobs")) || [];
     if (jobs.length) times.push(Date.now() + 5000);
     const ids = (await this.ctx.storage.get("debate:index")) || [];
@@ -2046,18 +2088,13 @@ async function runTpBuyWatch(env) {
   }
 }
 
-// 地址余额监控：USDT / BNB 低于门槛时 @Chat_061bot 私聊主人（同求购补单提醒）
-async function runTpBalWatch(env) {
+// 地址余额监控：USDT / BNB 低于门槛时 @Chat_061bot 私聊主人。检查本身在 BotStore 闹钟里每 2 分钟跑（balWatchTick）。
+async function armTpBalWatch(env) {
   try {
-    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
-    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
-    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
-    const r = await runBalWatch({ lock, read: addr => readBalances(addr), send: text => sendMessageOnly(token, chatId, text) });
-    if (r.some(x => x.sent || x.error)) safeLog("bal-watch", JSON.stringify(r).slice(0, 200));
-    return r;
+    return await storeCall(env, "/balwatch/arm", {});
   } catch (e) {
-    safeLog("bal-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
-    return { error: "cron-threw" };
+    safeLog("bal-watch arm", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "arm-failed" };
   }
 }
 
