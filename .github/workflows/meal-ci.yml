@@ -1,0 +1,37 @@
+# 餐补机器人 PR 检查：测试、配置安全检查、打包检查、按真实公开数据做新旧规则对比（只读）。不部署。
+name: Meal CI
+on:
+  pull_request:
+    paths: ["meal/**", ".github/workflows/*meal*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: meal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 单元测试
+        run: |
+          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/tap.txt" test/*.test.mjs
+      - name: 测试报告
+        if: always()
+        run: |
+          P=$(grep -c '^ok ' "$RUNNER_TEMP/tap.txt" || true); F=$(grep -c '^not ok ' "$RUNNER_TEMP/tap.txt" || true)
+          { echo "### 餐补机器人测试：通过 $P，失败 $F"; grep '^not ok ' "$RUNNER_TEMP/tap.txt" || true; } >> "$GITHUB_STEP_SUMMARY"
+      - name: 配置和安全检查
+        run: node scripts/check-config.mjs
+      - name: 打包检查（不上线）
+        run: npx --yes wrangler@4 deploy --dry-run --outdir "$RUNNER_TEMP/dist" > /dev/null
+      - name: 真实公开数据：新旧一级规则对比和推荐关系检查（只读）
+        continue-on-error: true
+        run: |
+          node scripts/audit.mjs --public --case 0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c --case 0x951c1a48ad5f627014c70d5b93aa61cb83ec50b5 | tee "$RUNNER_TEMP/audit.txt"
+          { echo "### 真实公开数据对比（不含账本）"; echo '```'; cat "$RUNNER_TEMP/audit.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

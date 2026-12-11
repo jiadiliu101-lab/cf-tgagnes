@@ -1,0 +1,43 @@
+# 餐补机器人回滚（只回滚代码，不动账本数据）：把 tp-meal-bot 退回上一个版本，或指定版本号。
+# 只能由仓库主人手动运行，填 confirm「回滚」。账本数据回退见 meal/OPERATIONS.md（时间点恢复，需要另外批准）。
+name: Rollback tp-meal-bot
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "确认回滚：填「回滚」"
+        required: true
+      version:
+        description: "要回到的版本号（不填 = 上一个版本；版本号见部署日志「记录可回滚的版本」）"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production-meal
+    defaults:
+      run:
+        working-directory: meal
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+    steps:
+      - name: 核对
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$CONFIRM" = "回滚" ] || { echo "::error::confirm 要填「回滚」"; exit 1; }
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能回滚"; exit 1; }
+      - uses: actions/checkout@v4
+      - name: 回滚代码版本
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          npx --yes wrangler@4 deployments list | tail -20
+          if [ -n "$VERSION" ]; then npx --yes wrangler@4 rollback "$VERSION" --message "github rollback ${GITHUB_RUN_ID}" -y; else npx --yes wrangler@4 rollback --message "github rollback ${GITHUB_RUN_ID}" -y; fi
+          sleep 10
+          curl -sf https://tp-meal-bot.jiadiliu101.workers.dev/health | jq -c '{ok,writable,codeVersion}' || echo "旧版本没有 /health，属正常"

@@ -47,14 +47,14 @@ test("parseCommand / parseDate", () => {
   assert.equal(parseDate("2-30", NOW), null);
 });
 
-test("一级去重：遇其他一级截断；非股东一级没有额度", () => {
+test("一级去重：遇其他一级截断；非股东一级照样按全线人数计额度（2026-12-12 规则）", () => {
   const idx = buildIndex(data(), L1);
   assert.equal(area(idx, A(2), idx.l1).count, 12);
   const L = ledger(idx, new Map(), new Map());
   assert.equal(L.get(A(2)).total, 2000);
   assert.equal(L.get(A(6)).total, 1000);
-  assert.equal(L.get(A(7)).total, 0);
-  assert.equal(ledger(buildIndex(data(), L1, { l1NeedShareholder: false }), new Map(), new Map()).get(A(7)).total, 1000);
+  assert.equal(L.get(A(7)).total, 1000); // 12-12 起一级不要求本人是股东（旧规则为 0）
+  assert.equal(ledger(buildIndex(data(), L1, { l1NeedShareholder: true }), new Map(), new Map()).get(A(7)).total, 0); // 旧规则只留给对账对比
 });
 
 test("私聊不回复；未开通群只能 /qunhao", async () => {
@@ -74,7 +74,7 @@ test("查询一级：写明上面有没有一级；扣除其他一级只显示�
   assert.match(t, /伞下另有一级 \/ 独立额度 1 个（共 6 个股东），单独算额度，不计入本地址/);
   assert.doesNotMatch(t, /0x0+6/);
   assert.match(t, /总额度：2 档（10,000 U 业绩）× 20% = 2,000 U/);
-  assert.match(await say(c, "/cha " + A(7)), /一级（本人没有购买股东）[\s\S]*总额度：0 档/);
+  assert.match(await say(c, "/cha " + A(7)), /一级（本人没有购买股东，不影响额度）[\s\S]*总额度：1 档（5,000 U 业绩）× 20% = 1,000 U/);
   assert.match(await say(c, "/bz " + A(2) + " 薛总"), /一级地址，不用备注/);
 });
 
@@ -103,7 +103,7 @@ test("下级备注从一级扣；报销；所属一级不显示地址", async ()
   assert.match(t, /客服已备注下级 1 个，共 6 个股东：\n· 老王 0x0+4\n  1 档 1,000 U · 自报 300 U · 下级划拨 0 U · 全线报 300 U · 全线剩 700 U/);
   assert.match(t, /全线已报销 500 U · 全线剩余 1,500 U/);
   t = await say(c, "/yiji");
-  assert.match(t, /^一级 3 个，其中有额度 2 个\n总额度 3,000 U · 分给下级备注 1,000 U（1 个下级备注）\n全线已报销 500 U · 全线剩余 2,500 U/);
+  assert.match(t, /^一级 3 个，其中有额度 3 个\n总额度 4,000 U · 分给下级备注 1,000 U（1 个下级备注）\n全线已报销 500 U · 全线剩余 3,500 U/);
   assert.match(await say(c, "/scbz " + A(4)), /已有报销记录/);
   await say(c, "/chehui " + A(4));
   assert.match(await say(c, "/scbz " + A(4)), /已删除备注「老王」/);
@@ -164,11 +164,12 @@ function ctxWith(d, l1, env) {
 const T = new Map(), P = new Map();
 const tagMap = (o) => new Map(Object.entries(o).map(([k, v]) => [A(k), { name: "社区" + k, tiers: v, history: [] }]));
 
-test("1. 一级本人非股东，额度为 0", () => {
+test("1. 一级本人非股东，照样按全线人数计额度（2026-12-12 规则，旧规则为 0）", () => {
   const d = build([[2, 1, false], ...under(2, 100, 10)]);
   const L = ledger(buildIndex(d, [A(2)]), T, P);
   assert.equal(L.get(A(2)).lineCount, 10);
-  assert.equal(L.get(A(2)).total, 0);
+  assert.equal(L.get(A(2)).total, 2000);
+  assert.equal(ledger(buildIndex(d, [A(2)], { l1NeedShareholder: true }), T, P).get(A(2)).total, 0);
 });
 
 test("2. 一级全线股东全局去重（同一地址大小写不同 / 推荐表重复也只算一次）", () => {

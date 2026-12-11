@@ -1,0 +1,36 @@
+# 餐补账本每日备份（只读）：每天北京时间 04:20 从生产导出整本账本，校验后发到 Telegram 备份群。
+# 不改生产数据、不改配置；导出用机器人 Token 派生的管理密钥，不需要人工设置任何密钥。也可以手动运行。
+name: Backup tp-meal-bot
+on:
+  schedule:
+    - cron: "20 20 * * *"
+  workflow_dispatch:
+concurrency:
+  group: meal-backup
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: meal
+    env:
+      MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
+      BACKUP_CHAT: ${{ vars.MEAL_BACKUP_CHAT_ID || '-1005679561445' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 导出、校验、发送
+        env:
+          REASON: 每日
+        run: bash scripts/backup-prod.sh
+      - name: 失败提醒
+        if: failure()
+        run: |
+          curl -s "https://api.telegram.org/bot${MEAL_TOKEN}/sendMessage" --data-urlencode "chat_id=${BACKUP_CHAT}" \
+            --data-urlencode "text=⚠️ 餐补账本每日备份失败，详情：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null || true

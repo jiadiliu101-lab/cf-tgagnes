@@ -1,12 +1,22 @@
 # 部署餐补客服机器人 tp-meal-bot（独立 Worker，不动主机器人 cf-tgagnes）。
-# 触发：main 上 meal/ 有改动时自动部署；也可在 Actions 页面手动运行。
-# 机器人 Token 来自仓库密钥 MEAL_TG_BOT_TOKEN，只写进 Worker 密钥，不打印。
+# 2026-12-12 起：只能手动运行，不会因为合并 / 提交自动上线。上线 = 仓库主人在 Actions 页面点 Run workflow，
+# 填 confirm「上线」和要上线的提交号。部署任务绑定 GitHub 环境 production-meal，可在仓库设置里给它加审批人。
+# 流程：校验 → 测试和配置检查 → 上线前自动导出账本备份（发到 Telegram 备份群）→ 部署 → 健康检查、Webhook、命令菜单核对。
+# 机器人 Token 来自仓库密钥 MEAL_TG_BOT_TOKEN，只写进 Worker 密钥，不打印。不丢弃 Telegram 排队消息。
 name: Deploy tp-meal-bot
 on:
-  push:
-    branches: [main]
-    paths: ["meal/**", ".github/workflows/deploy-meal.yml"]
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: "确认上线：填「上线」"
+        required: true
+      sha:
+        description: "要上线的提交号（main 上最新提交的前 7 位以上）"
+        required: true
+      skip_backup:
+        description: "跳过上线前备份（只在备份本身坏了时用，填 yes）"
+        required: false
+        default: "no"
 concurrency:
   group: deploy-meal
   cancel-in-progress: false
@@ -15,7 +25,8 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    environment: production-meal
     defaults:
       run:
         working-directory: meal
@@ -23,29 +34,73 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
       MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
+      BACKUP_CHAT: ${{ vars.MEAL_BACKUP_CHAT_ID || '-1005679561445' }}
+      ALERT_CHAT: ${{ vars.MEAL_ALERT_CHAT_ID || vars.MEAL_BACKUP_CHAT_ID || '-1005679561445' }}
+      BASE: https://tp-meal-bot.jiadiliu101.workers.dev
     steps:
+      - name: 核对上线批准
+        working-directory: .
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          WANT: ${{ inputs.sha }}
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::只能从 main 上线（当前 $GITHUB_REF）"; exit 1; }
+          [ "$CONFIRM" = "上线" ] || { echo "::error::confirm 要填「上线」"; exit 1; }
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能上线（当前 $GITHUB_ACTOR）"; exit 1; }
+          [ ${#WANT} -ge 7 ] && [ "${GITHUB_SHA#"$WANT"}" != "$GITHUB_SHA" ] || { echo "::error::提交号不对：填的是 $WANT，main 最新是 $GITHUB_SHA"; exit 1; }
+          echo "上线提交 $GITHUB_SHA，操作人 $GITHUB_ACTOR"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: 单元测试
-        run: node --test test/meal.test.mjs
-      - name: 检查机器人 Token
-        run: test -n "$MEAL_TOKEN" || { echo "缺少仓库密钥 MEAL_TG_BOT_TOKEN"; exit 1; }
+        run: node --test test/*.test.mjs
+      - name: 配置和安全检查
+        run: node scripts/check-config.mjs
+      - name: 检查密钥
+        run: |
+          test -n "$MEAL_TOKEN" || { echo "::error::缺少仓库密钥 MEAL_TG_BOT_TOKEN"; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::缺少仓库密钥 CLOUDFLARE_API_TOKEN"; exit 1; }
+      - name: 上线前备份（导出整本账本，校验后发到 Telegram 备份群）
+        if: inputs.skip_backup != 'yes'
+        env:
+          REASON: 上线前 ${{ github.sha }}
+          ALLOW_SET_KEY: "1"
+        run: bash scripts/backup-prod.sh
+      - name: 记录可回滚的版本
+        run: npx --yes wrangler@4 deployments list 2>/dev/null | tail -20 || true
       - name: 部署
-        run: npx --yes wrangler@4 deploy
+        run: npx --yes wrangler@4 deploy --var "CODE_VERSION:${GITHUB_SHA}"
       - name: 写入 Worker 密钥
         run: |
           printf %s "$MEAL_TOKEN" | npx --yes wrangler@4 secret put TG_BOT_TOKEN
           printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
-      - name: 设置 Webhook 和命令菜单
+      - name: 设置 Webhook 和命令菜单（不丢弃排队消息）
         run: |
-          # 不丢弃排队中的群消息（drop_pending_updates=false）
           SECRET=$(printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48)
-          URL="https://tp-meal-bot.jiadiliu101.workers.dev/tg"
+          echo "::add-mask::$SECRET"
           curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/setWebhook" \
-            --data-urlencode "url=${URL}" --data-urlencode "secret_token=${SECRET}" \
+            --data-urlencode "url=${BASE}/tg" --data-urlencode "secret_token=${SECRET}" \
             --data-urlencode 'allowed_updates=["message"]' --data-urlencode "drop_pending_updates=false" | jq -c '{ok,description}'
-          curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/setMyCommands" -H 'content-type: application/json' \
-            -d "$(node -e 'import("./src/bot.mjs").then(m=>console.log(JSON.stringify({commands:m.COMMANDS.map(([command,description])=>({command,description}))})))')" | jq -c '{ok,description}'
-          curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getWebhookInfo" | jq -c '.result | {url,pending_update_count,last_error_message}'
+          node -e 'import("./src/bot.mjs").then(m=>console.log(JSON.stringify({commands:m.COMMANDS.map(([command,description])=>({command,description}))})))' > "$RUNNER_TEMP/commands.json"
+          curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/setMyCommands" -H 'content-type: application/json' -d @"$RUNNER_TEMP/commands.json" | jq -c '{ok,description}'
+      - name: 上线后检查（健康、Webhook、命令菜单、版本）
+        run: |
+          sleep 10
+          H=$(curl -sf "$BASE/health") || { echo "::error::健康检查打不开"; exit 1; }
+          echo "$H" | jq -c '{ok,writable,source:{mode:.source.mode,ageMin:.source.ageMin,failCount:.source.failCount},restoreLock,codeVersion}'
+          [ "$(echo "$H" | jq -r .codeVersion)" = "$GITHUB_SHA" ] || { echo "::error::线上版本不是这次的提交"; exit 1; }
+          [ "$(echo "$H" | jq -r .ok)" = "true" ] || { echo "::error::机器人健康检查不正常"; exit 1; }
+          [ "$(echo "$H" | jq -r .writable)" = "true" ] || echo "::warning::机器人现在是只读状态（数据源或恢复检查点异常），查询正常"
+          W=$(curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getWebhookInfo")
+          echo "$W" | jq -c '.result | {url,pending_update_count,last_error_message}'
+          [ "$(echo "$W" | jq -r .result.url)" = "${BASE}/tg" ] || { echo "::error::Webhook 地址不对"; exit 1; }
+          M=$(curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getMyCommands" | jq -c '[.result[].command]')
+          E=$(jq -c '[.commands[].command]' "$RUNNER_TEMP/commands.json")
+          echo "命令菜单：$M"
+          [ "$M" = "$E" ] || { echo "::error::命令菜单和代码不一致"; exit 1; }
+      - name: 失败提醒
+        if: failure()
+        run: |
+          curl -s "https://api.telegram.org/bot${MEAL_TOKEN}/sendMessage" --data-urlencode "chat_id=${ALERT_CHAT}" \
+            --data-urlencode "text=⚠️ 餐补机器人上线流程失败（${GITHUB_SHA:0:7}），详情：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}。回滚办法见 meal/OPERATIONS.md。" >/dev/null || true

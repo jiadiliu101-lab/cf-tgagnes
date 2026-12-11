@@ -35,7 +35,8 @@ export function bj(sec) {
  * 推荐树（先清洗再用）。data.up[地址] = 推荐人；没有 up 时退回 data.sh[地址][0]（上级股东）。
  * 清洗：地址统一小写；同一地址出现多次只认第一次的推荐人；推荐人不是合法地址、推荐自己、成环的边都断开。
  * 每一处都记在 idx.diag 里，机器人在 /yiji 里提示，不会因异常数据重复计额或死循环。
- * level1: 一级地址数组；opts.l1NeedShareholder: 一级本人必须是股东才有额度；opts.extra: 独立额度地址。
+ * level1: 一级地址数组；opts.extra: 独立额度地址。
+ * opts.l1NeedShareholder: 只给对账脚本比较旧规则用（2026-12-12 起一级 / 独立额度不再要求本人是股东，默认 false）。
  */
 export function buildIndex(data, level1 = [], opts = {}) {
   const diag = { duplicateKeys: [], conflictingParents: [], invalidParents: [], selfLoops: [], cycles: [], shWithoutChain: 0, invalidShKeys: 0 };
@@ -89,7 +90,7 @@ export function buildIndex(data, level1 = [], opts = {}) {
   // 它这条线的股东从所属一级的额度里扣掉（算额度时和一级一样截断）。
   const ext = new Set((opts.extra || []).map(norm).filter((a) => a !== root && !l1.has(a)));
   const cut = new Set([...l1, ...ext]);
-  return { sh, up, kids, root, l1, ext, cut, diag, l1NeedShareholder: opts.l1NeedShareholder !== false };
+  return { sh, up, kids, root, l1, ext, cut, diag, l1NeedShareholder: opts.l1NeedShareholder === true };
 }
 
 const isSh = (idx, a) => idx.sh.has(a);
@@ -214,14 +215,16 @@ export function ledger(idx, tags, pays) {
     const lineCount = own.line.get(a) || 0, selfCount = own.self.get(a) || 0;
     return { addr: a, isShareholder: isSh(idx, a), lineCount, selfCount, occupied: lineCount - selfCount, selfTiers: tiersOf(selfCount), children: [], ownPaid: r2(payList(a).reduce((s, x) => s + (Number(x.amt) || 0), 0)), payCount: payList(a).length, anomalies: [] };
   };
-  for (const a of idx.l1) {
+  // 一级 / 独立额度：总档数 = floor(全线去重股东 / 5)，countTiers 同值。2026-12-12 起不再要求一级本人是股东（qualified 恒为 true）；
+  // 只有对账脚本用 l1NeedShareholder 复算旧规则时，本人非股东的一级 tiers / total 才是 0。
+  const top = (a, isExt) => {
     const total = l1Total(idx, a, own);
-    L.set(a, { ...base(a), isL1: true, isExt: false, tiers: total / TIER_USABLE, total, parent: null });
-  }
-  for (const a of idx.ext) {
-    const total = l1Total(idx, a, own);
-    L.set(a, { ...base(a), isL1: true, isExt: true, tiers: total / TIER_USABLE, total, parent: null });
-  }
+    const b = base(a);
+    const qualified = !idx.l1NeedShareholder || isSh(idx, a);
+    return { ...b, isL1: true, isExt, tiers: total / TIER_USABLE, total, parent: null, countTiers: tiersOf(b.lineCount), qualified };
+  };
+  for (const a of idx.l1) L.set(a, top(a, false));
+  for (const a of idx.ext) L.set(a, top(a, true));
   for (const a of own.tagSet) {
     const tiers = Number(tags.get(a).tiers) || 0;
     L.set(a, { ...base(a), isL1: false, isExt: false, tiers, total: tiers * TIER_USABLE, parent: own.nodeParent.get(a) || null });
@@ -246,12 +249,14 @@ export function ledger(idx, tags, pays) {
     e.linePaid = lp.get(e.addr);
     e.lineRemaining = r2(e.total - e.linePaid);
     const childTiers = e.children.reduce((s, c) => s + L.get(c).tiers, 0);
+    e.childTiers = childTiers;
     if (e.isL1) {
       e.ownTiers = e.tiers;
       e.entitledTiers = e.tiers;
     } else {
       e.ownTiers = e.isShareholder && e.selfCount >= PER_TIER ? e.selfTiers : 0;
       e.entitledTiers = e.ownTiers + childTiers;
+      e.qualified = e.isShareholder && e.selfCount >= PER_TIER;
       if (!e.isShareholder) e.anomalies.push("支点本人现在不是购买股东");
       if (!e.parent) { e.anomalies.push("找不到所属一级（推荐关系变了或数据缺失）"); orphans.push(e.addr); }
       if (e.tiers > e.entitledTiers) e.anomalies.push(`历史备注 ${e.tiers} 档超过当前资格 ${e.entitledTiers} 档（原账本保留，不自动改）`);
@@ -329,6 +334,29 @@ export function diagLines(idx, L) {
     const c = L.meta.own.check;
     if (!c.ok) out.push(`⚠️ 股东归属核对不平：${c.selfSum}+${c.pivots}+${c.topPivots}+${c.outside} ≠ ${c.shareholders}`);
     if (L.meta.anomalies.length) out.push(`账本异常 ${L.meta.anomalies.length} 个地址（/cha 地址 看详情）`);
+  }
+  return out;
+}
+
+/**
+ * 从 a 往上走到所属一级 / 独立额度（不含更上面），途中碰到的异常推荐关系：
+ * 成环（已断开）、推荐自己、同一地址有不同推荐人、推荐人不是合法地址。返回 [{addr, why}]，没有异常返回 []。
+ * 涉及这些地址的额度变更（备注、升档、报销）一律拒绝，避免按被清洗过的推荐关系动账。
+ */
+export function chainIssues(idx, a) {
+  a = norm(a);
+  const d = idx.diag || {};
+  const why = new Map();
+  for (const c of d.cycles || []) for (const m of c.members) why.set(m, "推荐关系成环");
+  for (const x of d.selfLoops || []) why.set(x, "推荐人是自己");
+  for (const x of d.conflictingParents || []) why.set(x, "同一地址有不同推荐人");
+  for (const x of d.invalidParents || []) why.set(x, "推荐人不是合法地址");
+  const out = [];
+  let x = a, g = 0;
+  while (x && g++ < 1e6) {
+    if (why.has(x)) out.push({ addr: x, why: why.get(x) });
+    if (x !== a && idx.cut.has(x)) break;
+    x = parentOf(idx, x);
   }
   return out;
 }
