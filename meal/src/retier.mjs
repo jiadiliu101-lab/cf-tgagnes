@@ -10,7 +10,7 @@
 import { ledger, chainIssues, topL1, buildIndex, isAddr, norm, fmtU, r2, TIER_USABLE, PER_TIER } from "./rules.mjs";
 import { sha256, restoreLock } from "./backup.mjs";
 import { sourceState } from "./source.mjs";
-import { LEVEL1, EXTRA } from "./level1.mjs";
+import { LEVEL1, EXTRA, activeLists } from "./level1.mjs";
 
 export const ADJ_PREFIX = "adj:";
 export const RETIER_REASON = "按 2026-12-12 新规则统一调档";
@@ -190,7 +190,8 @@ export async function retierAdmin(request, url, ctx) {
   const health = ctx.getHealth ? (await ctx.getHealth()) || {} : {};
   const st = sourceState(data, { ...health, now, maxStaleMin: ctx.env && ctx.env.MEAL_MAX_STALE_MIN });
   if (!data || !st.readable) return json({ error: "链上数据读取失败", reasons: st.reasons }, 503);
-  const idx = buildIndex(data, ctx.level1 || LEVEL1, { extra: ctx.extra || EXTRA });
+  const act = await activeLists(ctx.store, ctx.level1 || LEVEL1, ctx.extra || EXTRA); // 取消了的一级不算
+  const idx = buildIndex(data, act.level1, { extra: act.extra });
   const tags = await loadMap(ctx.store, "tag:"), pays = await loadMap(ctx.store, "pay:");
   const skip = (url.searchParams.get("skip") || "").split(",").map((s) => s.trim()).filter(isAddr).map(norm);
   const plan = await planRetier(idx, tags, pays, { skip });

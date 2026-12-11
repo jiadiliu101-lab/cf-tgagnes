@@ -184,6 +184,7 @@ export class MealStore extends DurableObject {
       alert: (st) => this.alert(st),
       backupStatus: () => this.backupStatus(),
       send: (t, m) => this.send(t, m),
+      bookmark: () => this.ctx.storage.getCurrentBookmark(), // 取消 / 恢复一级前记下数据恢复点（30 天内可回到这里）
       botUsername: () => this.botUsername(),
     }).catch((e) => console.log("handle error", (e && e.stack) || String(e)));
     // 逐条串行：上一条处理完才处理下一条（等待外部请求期间也不会插队）。
