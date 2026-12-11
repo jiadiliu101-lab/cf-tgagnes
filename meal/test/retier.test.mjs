@@ -151,7 +151,7 @@ test("调档管理接口：要管理密钥；数据过期不准执行；编号�
   assert.equal((await call("/admin/retier", "GET", "nope")).status, 403);
   const plan = await (await call("/admin/retier")).json();
   assert.equal(plan.changes.length, 4);
-  data = { ...d, generatedAt: NOW - 300 * 60 };
+  data = { ...d, generatedAt: NOW - 1500 * 60 };
   assert.equal((await call(`/admin/retier?apply=1&confirm=${plan.id}`, "POST")).status, 409);
   data = d;
   const ok = await call(`/admin/retier?apply=1&confirm=${plan.id}`, "POST");

@@ -7,7 +7,10 @@
 
 import { isAddr, bj } from "./rules.mjs";
 
-export const DEFAULT_MAX_STALE_MIN = 150; // 看板白天每 10 分钟、夜里每 30 分钟刷新一次，150 分钟没更新肯定有问题
+// 看板只在链上有新数据时才重新发布 meal.json（夜里每小时最多一次），链上安静时 generatedAt 停几个小时是正常的。
+// 所以分两道：数据生成时间超过 24 小时才算看板停了；读取看板连续失败超过 60 分钟（只能用缓存）也进入只读。
+export const DEFAULT_MAX_STALE_MIN = 1440;
+export const DEFAULT_MAX_FAIL_MIN = 60;
 export const MAX_SH_DROP = 0.2; // 股东数比上次正常数据少 20% 以上，当作数据不完整
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -55,6 +58,13 @@ export function sourceState(data, h = {}) {
   const prev = h.lastGood && Number(h.lastGood.sh);
   if (v.stats && prev && v.stats.sh < prev * (1 - MAX_SH_DROP)) reasons.push(`股东数从 ${prev} 突降到 ${v.stats.sh}，数据可能不完整`);
   if (reasons.length) return { readable: true, writable: false, mode: "readonly", reasons, ageMin, notice: "⚠️ 数据源异常，只能查询：" + reasons.join("；") };
+  const maxFail = Number(h.maxFailMin) > 0 ? Number(h.maxFailMin) : DEFAULT_MAX_FAIL_MIN;
+  const lastOk = Number(h.lastOkAt) || Number(h.fetchedAt) || 0;
+  if (h.fromCache && lastOk && (now - lastOk) / 60 > maxFail) {
+    const m = Math.round((now - lastOk) / 60);
+    const why = [`已经 ${m} 分钟读不到最新数据（超过 ${maxFail} 分钟上限，正在用缓存）`];
+    return { readable: true, writable: false, mode: "readonly", reasons: why, ageMin, notice: "⚠️ 数据源异常，只能查询：" + why[0] };
+  }
   if (h.fromCache) {
     const fails = h.failCount ? `最近 ${h.failCount} 次读取失败，` : "";
     return { readable: true, writable: true, mode: "cache", reasons: [], ageMin, notice: `⚠️ ${fails}正在用缓存数据（生成于 ${t ? bj(t) : "未知时间"}，${ageMin ?? "?"} 分钟前）` };
