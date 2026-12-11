@@ -46,7 +46,8 @@ for (const a of cases) {
   const L = ledger(idx, tags, pays);
   caseLines.push(`核对 ${a}：${r.isL1 ? (r.isExt ? "独立额度" : "一级") : r.tag ? "社区" : "未备注"} · 本人${r.isShareholder ? "是" : "不是"}股东 · 伞下原始 ${r.pool} · 下级占用 ${r.occupied} · 自身归属 ${r.members}`
     + (e ? ` · 全线 ${e.lineCount} → ${e.isL1 ? e.tiers : e.entitledTiers} 档 · 总额度 ${fmtU(e.total)} U · 已划拨 ${fmtU(e.allocated)} U · 已报销 ${fmtU(e.linePaid)} U · 可用 ${fmtU(e.available)} U · 余 ${e.lineCount % PER_TIER}` : "")
-    + (r.top && !r.isL1 ? ` · 所属一级 ${r.top}（总额度 ${fmtU(L.get(r.top).total)} U）` : ""));
+    + (r.top && !r.isL1 ? ` · 所属一级 ${r.top}（总额度 ${fmtU(L.get(r.top).total)} U）` : "")
+    + (r.cutL1 && r.cutL1.length ? ` · 伞下另算额度 ${r.cutL1.map((c) => `${c.isExt ? "独立额度" : "一级"} ${c.addr}（${c.count} 个股东）`).join("、")}` : ""));
 }
 
 const full = [...caseLines, "", ...compareLines(cmp, nameOf), "", ...auditLines(res, nameOf)].join("\n\n");
