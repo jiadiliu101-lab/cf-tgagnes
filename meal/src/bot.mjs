@@ -213,7 +213,13 @@ function report(r, tags, pays, data, extra = {}) {
     const e = r.ledger.get(r.addr);
     L.push((r.isExt ? "独立额度（仍在上级伞下，额度单独算）" : "一级") + (r.isShareholder ? "" : "（本人没有购买股东，不影响额度）"));
     pushCounts(L, r);
-    if (r.cutL1.length) L.push(`伞下另有一级 / 独立额度 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址`);
+    if (r.cutL1.length) {
+      // 12-12 用户要求：写出是哪个地址（名字 + 地址），不只给数量
+      L.push(`伞下另有一级 / 独立额度 ${r.cutL1.length} 个（共 ${r.cutL1.reduce((s, c) => s + c.count, 0)} 个股东），单独算额度，不计入本地址：`);
+      const MAXC = 10;
+      for (const c of r.cutL1.slice(0, MAXC)) L.push(`　· ${c.isExt ? "独立额度" : "一级"} ${l1Label(c.addr)}（${c.count} 个股东）`);
+      if (r.cutL1.length > MAXC) L.push(`　· 另有 ${r.cutL1.length - MAXC} 个，用 /yiji 地址 看完整社区树`);
+    }
     L.push(`总额度：${e.tiers} 档（${fmtU(e.tiers * TIER_TOTAL)} U 业绩）× 20% = ${fmtU(e.total)} U`);
     L.push(e.qualified ? `计算：全线去重 ${e.lineCount} 个股东 ÷ ${PER_TIER} = ${e.countTiers} 档${rest5(e.lineCount) ? `（余 ${rest5(e.lineCount)} 个不算档）` : ""}；一级不要求本人是股东` : `资格：本人不是股东，按旧规则没有一级额度 · 按人数推导 ${e.countTiers} 档，实际 0 U`);
     if (e.allocated) L.push(`分给下级备注：${fmtU(e.allocated)} U`);

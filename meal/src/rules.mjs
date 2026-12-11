@@ -291,7 +291,7 @@ export function assess(idx, x, tags, pays) {
   const branch = (c) => (isSh(idx, c) ? 1 : 0) + (own.line.get(c) || 0);
   out.cutTags = out.childTags.map((c) => ({ addr: c, count: branch(c) })).sort((a, b) => b.count - a.count);
   out.occupied = out.cutTags.reduce((s, c) => s + c.count, 0);
-  out.cutL1 = area(idx, x, idx.cut).cut.filter((c) => c.count > 0);
+  out.cutL1 = area(idx, x, idx.cut).cut.filter((c) => c.count > 0).map((c) => ({ ...c, isExt: isExt(idx, c.addr) }));
   out.line = lineOf(idx, x);
   out.selfTiers = tiersOf(out.members);
   out.qualified = !out.isRoot && !out.isL1 && out.isShareholder && !!out.top && out.members >= PER_TIER;
