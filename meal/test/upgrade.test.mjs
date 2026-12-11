@@ -340,13 +340,24 @@ test("删除备注会存档原内容", async () => {
 
 // ───────────── 数据源 ─────────────
 
-const OLD = NOW - 200 * 60;
+const OLD = NOW - 1500 * 60;
 test("数据源：正常可写；读取失败但数据新鲜时用缓存可写并提示", () => {
   const d = build([[2, 1], ...under(2, 200, 5)]);
   assert.equal(sourceState(d, { now: NOW }).mode, "ok");
   const c = sourceState(d, { now: NOW + 600, fromCache: true, failCount: 3 });
   assert.equal(c.writable, true);
   assert.match(c.notice, /最近 3 次读取失败/);
+});
+
+test("数据源：链上安静几个小时（看板没重新发布）照常可写；读取失败超过 60 分钟只读", async () => {
+  const d = build([[2, 1], [3, 2], ...under(3, 300, 10)], NOW - 180 * 60);
+  assert.equal(sourceState(d, { now: NOW, lastOkAt: NOW - 60 }).writable, true);
+  const b = bot(d, [A(2)], { health: () => ({ failCount: 0, lastOkAt: NOW - 60 }) });
+  assert.match(await b.say("/bz " + A(3) + " 甲"), /已备注「甲」2 档/);
+  const c = sourceState(d, { now: NOW, fromCache: true, failCount: 9, lastOkAt: NOW - 90 * 60 });
+  assert.equal(c.writable, false);
+  assert.match(c.reasons[0], /已经 90 分钟读不到最新数据/);
+  assert.equal(sourceState(d, { now: NOW, fromCache: true, failCount: 2, lastOkAt: NOW - 20 * 60 }).writable, true);
 });
 
 test("数据源：读不到数据 → 查询也回失败提示", async () => {
@@ -359,7 +370,7 @@ test("数据源：缓存过期 / 长时间读不到 → 只读：查询正常，
   const b = bot(d, [A(2)], { health: () => ({ failCount: 40, fromCache: true, lastError: "HTTP 503" }) });
   const t = await b.say("/cha " + A(3));
   assert.match(t, /数据源异常，只能查询/);
-  assert.match(await b.say("/bz " + A(3) + " 甲"), /未备注：数据源异常，只能查询（数据已经 200 分钟没更新/);
+  assert.match(await b.say("/bz " + A(3) + " 甲"), /未备注：数据源异常，只能查询（数据已经 1500 分钟没更新/);
   assert.match(await b.say("/bx " + A(2) + " 10"), /未录入：数据源异常/);
   assert.equal(b.store.m.has("tag:" + A(3)), false);
   assert.match(await b.say("/shuju"), /只读（禁止写账本）[\s\S]*连续失败次数：40/);
