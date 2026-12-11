@@ -66,7 +66,7 @@ jobs:
           echo "::add-mask::$KEY"
           code=$(curl -s -o "$RUNNER_TEMP/plan.json" -w '%{http_code}' -H "x-admin-key: $KEY" "$BASE/admin/retier?skip=$(printf %s "$SKIP" | tr -d ' ')")
           [ "$code" = "200" ] || { echo "::error::生成清单失败（HTTP $code）"; exit 1; }
-          node scripts/retier-report.mjs "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/retier.csv" | tee "$RUNNER_TEMP/retier.txt"
+          node scripts/retier-report.mjs "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/retier.csv" --rows | tee "$RUNNER_TEMP/retier.txt"
           { echo "### 调档清单"; echo '```'; cat "$RUNNER_TEMP/retier.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "PLAN_NOW=$(jq -r .id "$RUNNER_TEMP/plan.json")" >> "$GITHUB_ENV"
       - name: 清单发到 Telegram
@@ -74,7 +74,7 @@ jobs:
         run: |
           NAME="tp-meal-retier-$(date -u +%Y%m%d-%H%M)-${PLAN_NOW}.csv"
           cp "$RUNNER_TEMP/retier.csv" "$RUNNER_TEMP/$NAME"
-          resp=$(curl -s -F "chat_id=$BACKUP_CHAT" --form-string "caption=$(head -c 900 "$RUNNER_TEMP/retier.txt")" -F "document=@$RUNNER_TEMP/$NAME;type=text/csv" "https://api.telegram.org/bot${MEAL_TOKEN}/sendDocument")
+          resp=$(curl -s -F "chat_id=$BACKUP_CHAT" --form-string "caption=$(head -n 3 "$RUNNER_TEMP/retier.txt")" -F "document=@$RUNNER_TEMP/$NAME;type=text/csv" "https://api.telegram.org/bot${MEAL_TOKEN}/sendDocument")
           [ "$(printf %s "$resp" | jq -r .ok)" = "true" ] || { echo "::error::发送失败：$(printf %s "$resp" | jq -r .description)"; exit 1; }
       - name: 执行前备份
         if: inputs.action != 'preview'
