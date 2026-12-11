@@ -9,6 +9,12 @@ workers_dev = true
 MEAL_DATA_URL = "https://tp-dashboard-aeg.pages.dev/all/meal.json"
 # 允许使用的客服群 ID（逗号分隔）。未填时只有 /qunhao、/help 可用。
 ALLOWED_CHATS = "-1005679561445"
+# 运行环境标记：备份文件会带上它，恢复时禁止把测试环境的备份写进生产。
+MEAL_ENV = "production"
+# 看板数据超过多少分钟没更新就转只读（备注、升档、报销暂停，查询照常）。看板夜里 30 分钟刷新一次。
+MEAL_MAX_STALE_MIN = "150"
+# 数据源异常 / 自动备份失败时提醒到哪个群（可选，填群 ID；不填只写日志）。
+# ALERT_CHAT_ID = ""
 
 [[durable_objects.bindings]]
 name = "MEAL"
@@ -23,3 +29,9 @@ new_sqlite_classes = ["MealStore"]
 binding = "NOTES"
 service = "cf-tgagnes"
 entrypoint = "NotesReader"
+
+# 每日自动备份到独立存储（可选）。需要管理员先在 Cloudflare 建 R2 存储桶（例如 tp-meal-backups），再取消下面三行注释并重新部署。
+# 不开也不影响机器人；生产数据仍有 Durable Object 自带的 30 天时间点恢复。
+# [[r2_buckets]]
+# binding = "BACKUPS"
+# bucket_name = "tp-meal-backups"

@@ -14,7 +14,7 @@ if (!url) { console.error("没有数据来源：请传 meal.json 路径或网址
 const text = /^https?:\/\//.test(url) ? await (await fetch(url)).text() : readFileSync(url, "utf8");
 const data = JSON.parse(text);
 
-const idx = buildIndex(data, LEVEL1, { l1NeedShareholder: true, extra: EXTRA });
+const idx = buildIndex(data, LEVEL1, { extra: EXTRA });
 const L = ledger(idx, new Map(), new Map());
 const d = idx.diag;
 const sample = (a) => a.slice(0, 10).join("\n    ") + (a.length > 10 ? `\n    … 共 ${a.length} 个` : "");

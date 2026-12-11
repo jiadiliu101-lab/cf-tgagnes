@@ -1,88 +1,46 @@
-# 餐补机器人：生产数据备份、恢复演练与上线顺序
+# 餐补机器人：备份、恢复、上线、调档和回滚（2026-12-12 起）
 
-适用于 `tp-meal-bot` 的唯一 Durable Object（类 `MealStore`，对象名 `main`，SQLite 存储，数据用 KV 接口存成 `tag:<地址>`、`pay:<地址>`）。
+适用于 Worker `tp-meal-bot` 的唯一 Durable Object（类 `MealStore`，对象名 `main`，SQLite 型）。
+账本键：`tag:<地址>` 社区备注（含升档历史）、`pay:<地址>` 有效报销、`rev:<地址>` 撤回事件、`deltag:<地址>` 删除备注存档、`adj:<编号>` 调档记录。`sys:*` 是系统键（去重、数据源状态、恢复检查点），不进业务校验值。
 
-**代码回滚和数据恢复是两件事。** Git 回滚、`wrangler rollback` 只换代码，不会把数据还原；数据只能靠下面的备份文件或时间点恢复（PITR）。
+**代码回滚和数据恢复是两件事。** 回滚代码不会还原数据；数据只能靠备份文件或 30 天时间点恢复（PITR）。
 
-## 线上核对（2026-12-11，通过 Cloudflare 只读查看）
+## 不需要人工设置任何密钥
 
-- 餐补机器人跑在 Worker `tp-meal-bot`；线上代码和 main（c0c0807）一致，**没有** `/admin/*` 接口。
-- `MealStore` 由 `new_sqlite_classes` 创建，是 SQLite 型 Durable Object，支持 PITR；只有一个对象，名字 `main`。
-- 线上读取的数据地址 `MEAL_DATA_URL = https://tp-dashboard-aeg.pages.dev/all/meal.json`。
+管理接口的密钥 = `sha256("tp-meal-admin-v1:" + 机器人 Token)`。GitHub 流程用仓库密钥 `MEAL_TG_BOT_TOKEN` 现算，用 `::add-mask::` 屏蔽，不打印、不写文件、不进提交。
+线上代码同时认派生密钥和（如果有）≥32 位的 Worker 密钥 `ADMIN_KEY`。第一次从旧版本升级时，部署流程会把派生密钥写进 `ADMIN_KEY`，让旧代码也能先导出备份。
+生产**不设** `ALLOW_RESTORE`，所以恢复写入接口一直关着。
 
-## 先说清楚 Cloudflare 能做什么（以官方文档为准，2026-12 核对）
+## 备份（只读）
 
-| 能力 | 现在的生产代码能不能用 | 说明 |
-|---|---|---|
-| 时间点恢复 PITR | 已自动开启，但要代码调用 | SQLite 型 Durable Object 自动保留过去 30 天的变更，SQL 和 KV 数据都包含。只能在 DO 代码里用 `getBookmarkForTime` / `onNextSessionRestoreBookmark` 调用，控制台和 wrangler 没有按钮或命令。见 developers.cloudflare.com/durable-objects/api/sqlite-storage-api/ 的 PITR 一节 |
-| 导出成文件 | **不能** | 官方没有 Durable Object 的导出 / 下载命令（D1 有 `wrangler d1 backup download`，Durable Object 没有）。要拿到一份独立的备份文件，必须先部署带导出接口的代码 |
-| 控制台 Data Studio | 可以看，但不一定看得到这份数据 | 控制台 Durable Objects → 命名空间 → Data Studio，对象名填 `main`。官方说明目前只能读写用 SQL 接口存的数据；机器人用的是 KV 接口，可能看不到，可以打开确认一下 |
+- 每天北京时间 04:20：Actions「Backup tp-meal-bot」导出整本账本，校验后作为文件发到 Telegram 备份群（默认客服群 -1005679561445，可用仓库变量 `MEAL_BACKUP_CHAT_ID` 换成单独的备份群）。说明里有条数、档数合计、报销笔数和金额、文件 SHA-256。
+- 每次上线、每次调档执行前都会先做一次同样的备份，备份失败就不继续。
+- 群里 `/beifen` 显示当前账本条数、金额和校验值。
+- 本机核对一份备份文件：`cd meal && node scripts/verify-backup.mjs 文件.json`（只打印条数、金额、SHA-256）。
+- 本机对账（不连生产）：`node scripts/audit.mjs --data meal.json --backup 文件.json --out report.txt`。
 
-所以：**今天之前的数据已经有 30 天的时间点保护**，部署出问题也能回到部署前的时刻；但要得到一份可以离线保存的备份文件，需要先上线「只加备份工具、不改计算」的版本（PR #41），再上线新计算（PR #40）。
+## 上线（只能手动）
 
-## 上线顺序
+1. 合并 PR 到 main 不会部署。
+2. Actions →「Deploy tp-meal-bot」→ Run workflow：`confirm` 填「上线」，`sha` 填 main 上要上线的提交号（前几位即可）。只有仓库主人能跑，绑定 `production-meal` 环境（可以在仓库设置里给它加必需审批人）。
+3. 流程依次：跑全部测试 → 配置检查 → 上线前备份发到 Telegram → 部署（带提交号）→ 设 webhook（`drop_pending_updates=false`，不丢排队消息）→ 设群命令菜单 → 检查 `/health` 的版本号、webhook 地址和命令菜单。任何一步失败都在群里提醒。
 
-每一步做完再进行下一步。第 2、5 步都是生产部署，需要你批准。
+## 回滚
 
-### 第 0 步：记下时间（现在就做，不用部署）
-记下当前北京时间，例如 `2026-12-12 05:00`。之后任何时候都可以把数据恢复到这个时刻（30 天内有效）。
+- **代码**：Actions →「Rollback tp-meal-bot」，`confirm` 填「回滚」，`version` 可空（回到上一个版本）或填 Cloudflare 版本号。也可以 revert 提交后重新手动上线。
+- **数据**：先找备份群里最近的备份文件。需要写回生产时必须你明确批准，步骤是：临时设 `ALLOW_RESTORE=1` → `POST /admin/restore`（先演练看差异）→ `?apply=1&confirm=<当前校验值>`（写入前自动再备份一次）→ 删掉 `ALLOW_RESTORE`。默认不删多出来的键（`deleteExtra=1` 要单独指定）。测试环境的备份不能写进生产。
+- **时间点恢复**：`GET /admin/bookmark?at=ISO时间` 取书签，`POST /admin/pitr?bookmark=…`（同样需要 `ALLOW_RESTORE=1`），返回撤销这次恢复用的书签。30 天内有效。
+- 恢复写到一半失败会留下恢复检查点，机器人自动停止写账本（查询照常），核对后用 `/admin/restore-clear?id=…` 解除。
 
-### 第 1 步：设置管理密钥（你自己在本机做，密钥不要发给任何人，也不要写进 GitHub）
-```sh
-cd cf-tgagnes/meal
-openssl rand -hex 32 > ~/meal-admin-key.txt     # 64 位随机串，只存在你电脑上
-chmod 600 ~/meal-admin-key.txt
-npx wrangler@4 secret put ADMIN_KEY < ~/meal-admin-key.txt
-```
-或者在控制台：Workers & Pages → tp-meal-bot → 设置 → 变量和机密 → 添加机密，名字 `ADMIN_KEY`。
-**不要设置 `ALLOW_RESTORE`。** 生产环境一直不设它，恢复写入接口就一直关着。
-（现在的生产代码没有管理接口，设了密钥也没有任何效果，只是提前准备好。）
+## 按新规则调档（要你确认清单后才执行）
 
-### 第 2 步：上线备份工具（PR #41，需你批准合并）
-- 合并前建备份分支 `backup/main-YYYYMMDD-HHMM`，记下时间 T1。
-- 这一版只加 `/admin/*` 接口和部署时不丢消息，额度计算、群命令、存储格式都不变。
+群里 `/tiaodang` 看清单（只看，不改账本）：每个社区当前锁定档数、新规则应得档数、差值、已报销、调整前后可用余额，负余额标 ❗。
+正式执行用 Actions「Retier tp-meal-bot」：
+1. `action=preview`：生成清单，CSV 发到 Telegram 备份群，页面显示清单编号和汇总。要排除个别地址就填 `skip`。
+2. 你看过清单确认后：`action=apply`，`plan_id` 填清单编号，`confirm` 填「调档」，`skip` 和 preview 时一样。流程先备份，再执行；清单在这期间有任何变化（账本或链上数据）编号就会变，执行会被拒绝。
+3. 每条改动写进该备注的历史（原档数、新档数、原因、清单编号），另存 `adj:<编号>` 记录；报销记录不动。
+4. 撤销：`action=undo`，`plan_id` 填同一个编号，`confirm` 填「调档」。之后又被改过的地址会跳过并列出来。
 
-### 第 3 步：导出并校验生产备份（你自己在本机做）
-```sh
-KEY=$(cat ~/meal-admin-key.txt)
-F=meal-backup-$(date +%Y%m%d-%H%M).json
-curl -sf -H "x-admin-key: $KEY" https://tp-meal-bot.jiadiliu101.workers.dev/admin/backup -o "$F"
-jq '{exportedAt, bookmark, checksum, summary}' "$F"
-curl -sf -X POST -H "x-admin-key: $KEY" -H 'content-type: application/json' \
-  --data-binary @"$F" https://tp-meal-bot.jiadiliu101.workers.dev/admin/verify | jq
-```
-- `verify` 要返回 `"ok": true`。
-- 对照群里 `/yiji`：`summary.tagCount` 是备注数，`summary.payCount` / `summary.payTotal` 是报销笔数和总额，`summary.historyCount` 是历史记录条数。
-- 记下文件里的 `bookmark`（这一刻的 PITR 书签）。
-- 备份文件存两个地方（本机 + 你的网盘），不要放进 GitHub。
+## 数据源保护
 
-### 第 4 步：恢复演练（只在独立的测试 Worker 上做，不碰生产）
-```sh
-cd cf-tgagnes/meal
-git checkout meal/backup-tools-20261211          # 或已合并后的 main
-npx wrangler@4 deploy --name tp-meal-drill       # 新名字 = 新的、空的 Durable Object
-openssl rand -hex 32 > ~/meal-drill-key.txt
-npx wrangler@4 secret put ADMIN_KEY --name tp-meal-drill < ~/meal-drill-key.txt
-echo 1 | npx wrangler@4 secret put ALLOW_RESTORE --name tp-meal-drill   # 只在测试 Worker 上开
-DK=$(cat ~/meal-drill-key.txt); D=https://tp-meal-drill.jiadiliu101.workers.dev
-curl -sf -X POST -H "x-admin-key: $DK" -H 'content-type: application/json' --data-binary @"$F" "$D/admin/restore" | jq '{missing: (.missing|length), changed: (.changed|length), extra: (.extra|length)}'
-curl -sf -X POST -H "x-admin-key: $DK" -H 'content-type: application/json' --data-binary @"$F" "$D/admin/restore?apply=1" | jq '{ok, matches, afterSummary}'
-curl -sf -H "x-admin-key: $DK" "$D/admin/backup" | jq -r .checksum     # 要和第 3 步文件里的 checksum 一样
-npx wrangler@4 delete --name tp-meal-drill        # 演练完删掉测试 Worker
-```
-测试 Worker 不设置 Telegram webhook，不会收到群消息。
-
-### 第 5 步：上线前阻断条件，全部满足才合并 PR #40
-1. 真实数据核验通过：`cd meal && node scripts/check-data.mjs`（或 `node scripts/check-data.mjs 下载好的meal.json`），没有成环 / 推荐人冲突，或者每一条都已解释清楚。
-2. 第 3 步的备份文件已保存两份，`verify` 为 ok。
-3. 第 4 步演练的 checksum 一致。
-4. 合并 PR #40 前，再按第 3 步导出一次最新备份，记下时间 T2。
-
-## 出问题怎么回退
-
-- **只是计算或显示不对：** 回退代码就够了（`npx wrangler@4 rollback` 或把 main 恢复到备份分支），数据没有被改写。
-- **数据被改坏：** 先按第 3 步再导出一份「当前状态」备份留底，然后临时在生产设置 `ALLOW_RESTORE=1`，二选一：
-  - 时间点恢复：`curl -X POST -H "x-admin-key: $KEY" "https://tp-meal-bot.jiadiliu101.workers.dev/admin/bookmark?at=2026-12-12T05:00:00+08:00"` 取得书签，再 `POST /admin/pitr?bookmark=<书签>`。返回里有一个「撤销书签」，恢复错了可以用它再恢复回来。
-  - 按文件恢复：`POST /admin/restore`（先不带 apply 看差异），确认后 `?apply=1`。
-  - 做完立刻删除 `ALLOW_RESTORE`。
-- **生产环境绝对不要用 `deleteExtra=1`：** 它会删除备份文件里没有的键，也就是备份之后新增的备注和报销。
+看板数据超过 150 分钟没更新、格式不对、股东数比上次突降 20% 以上，机器人进入只读：查询照常并提示，新增备注、升档、报销一律拒绝。群里 `/shuju` 看状态。
