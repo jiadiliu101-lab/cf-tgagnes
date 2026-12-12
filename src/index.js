@@ -14,6 +14,7 @@ import { runDailyReportCron, storeLock, kvLock, sendMessageOnly, DEFAULT_CHAT_ID
 import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watch.mjs";
 import { runBalWatch, readBalances, EVERY_MS as BAL_EVERY_MS } from "./bal-watch.mjs";
 import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
+import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
@@ -272,6 +273,7 @@ export default {
     ctx.waitUntil(runTpBuyWatch(env));
     ctx.waitUntil(armTpBalWatch(env)); // 余额监控自己每 2 分钟跑（BotStore 闹钟），这里只确认闹钟还在
     ctx.waitUntil(runTpDashWatch(env));
+    ctx.waitUntil(runTpDepositWatch(env));
   },
 };
 
@@ -2064,7 +2066,7 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state") ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state") ? k : null;
 }
 
 async function runTpBuyWatch(env) {
@@ -2095,6 +2097,26 @@ async function armTpBalWatch(env) {
   } catch (e) {
     safeLog("bal-watch arm", e && e.message ? String(e.message).slice(0, 120) : "err");
     return { error: "arm-failed" };
+  }
+}
+
+// 入金通知：看板 /bot/deposits.json 里上次之后的新入金，合成一条由 @Chat_061bot 私聊主人（src/deposit-watch.mjs）
+async function runTpDepositWatch(env) {
+  try {
+    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+    const base = String(env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev").replace(/\/+$/, "");
+    const r = await runDepositWatch({
+      lock,
+      fetchFeed: async () => { const res = await fetch(base + DEPOSIT_FEED_PATH, { signal: AbortSignal.timeout(15_000), cf: { cacheTtl: 0 } }); if (!res.ok) throw new Error("deposits " + res.status); return res.json(); },
+      send: text => sendMessageOnly(token, chatId, text),
+    });
+    if (r?.sent || r?.error || r?.skipped === "initialized") safeLog("deposit-watch", JSON.stringify(r).slice(0, 160));
+    return r;
+  } catch (e) {
+    safeLog("deposit-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "cron-threw" };
   }
 }
 
