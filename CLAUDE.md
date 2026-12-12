@@ -108,3 +108,8 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 名字经服务绑定读：主机器人 `src/worker.js` 的 `NotesReader` 入口（外网访问不到，用主机器人的 `TP_NOTES_TOKEN` 只读代读），餐补机器人不放密钥。主机器人入口文件因此是 `src/worker.js`（re-export `index.js`；测试仍直接 import `index.js`）。
 - 私聊（12-12 起）：只有主人 `OWNER_ID` 能私聊触发，别人私聊不回。私聊查询照常，写操作（/bz、@机器人备注、/bx、/chehui、/scbz）走 `dryStore` 只试算、回复标「【试算，未记账】」，只有群里真实记账。群里 `/qunhao` 也显示发送人的 Telegram ID。
 - 取消 / 恢复一级额度（12-12 起）：只有 `OWNER_ID` 在群里 `/qxyiji 地址` / `/hfyiji 地址` 真实生效，私聊试算。状态在账本 `l1off:<地址>`，取消后股东算回上级一级；名下有报销不让取消。`level1.mjs` 的 `activeLists` 统一过滤，bot、调档、对账都用它。
+
+## 入金通知（2026-12-12 起，`src/deposit-watch.mjs`）
+- 原来的入金通知跑在旧盒子（`/workspace/tp-dashboard/notifier/`，代码没进过 GitHub），12-03 项目搬到 GitHub + Cloudflare 后停发；12-12 改由本 Worker 发。
+- 每 10 分钟随 cron 读看板 `/bot/deposits.json`（看板 `lib/deposits-feed.mjs` 每次刷新生成：最近 500 笔认购 + 1000U 股东，含后台录入股东），把上次之后的新入金合成一条，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。最多逐条列 30 笔，其余只算进合计。
+- 位置存 store 的 `depwatch:state`（区块 + logIndex）。第一次运行只记下最新一笔，不补发旧的；发送失败不推进，下次重发。看板夜里 30 分钟刷新一次，通知也跟着慢。

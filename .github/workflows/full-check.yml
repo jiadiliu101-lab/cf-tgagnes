@@ -33,3 +33,5 @@ jobs:
         run: node scripts/check-bal-live.mjs
       - name: 真实数据核对（未注册地址回「查无此地址」）
         run: node scripts/check-notfound-live.mjs
+      - name: 真实数据核对（入金通知数据 /bot/deposits.json，并预览一条通知，不发送）
+        run: node scripts/check-deposits-live.mjs
