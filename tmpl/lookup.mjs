@@ -1,0 +1,15 @@
+import { readFileSync } from "node:fs";
+import { buildIndex, ledger, topL1 } from "../meal/src/rules.mjs";
+import { LEVEL1, EXTRA, activeFrom, offSetFrom } from "../meal/src/level1.mjs";
+const A = "0x2c50e10166716e1d7671c4efdb4cb20389feb2b4", B = "0xf33895b786bf7499e4ad69716c01ad2de8bbf778", T = "0x67da98ba1cf366375a2613a656c89c6d466fc1d9";
+const data = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const bk = JSON.parse(readFileSync(process.argv[3], "utf8"));
+const entries = bk.entries || [];
+const pre = (p) => new Map(entries.filter(([k]) => k.startsWith(p)).map(([k, v]) => [k.slice(p.length), v]));
+const tags = pre("tag:"), pays = pre("pay:");
+const off = offSetFrom(entries);
+const act = activeFrom(off, LEVEL1, EXTRA);
+const idx = buildIndex(data, act.level1, { extra: act.extra });
+const L = ledger(idx, tags, pays);
+const row = (a) => { const e = L.get(a); return e ? { isL1: e.isL1, isExt: e.isExt, tiers: e.tiers, total: e.total, line: e.lineCount, ownPaid: e.ownPaid, available: e.available } : null; };
+console.log(JSON.stringify({ A: row(A), B: row(B), 天意: row(T), offA: off.has(A), payA: (pays.get(A) || []).length, payB: (pays.get(B) || []).map((r) => [r.date, r.amt, r.l1 === B, r.movedFrom === A]), activeExtra: act.extra.length, mv: entries.filter(([k]) => k.startsWith("mv:")).length }, null, 1));
