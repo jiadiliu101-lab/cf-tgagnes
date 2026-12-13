@@ -1,1 +1,26 @@
-fatal: invalid object name 'origin/tmp/meal-lookup'.
+name: tmp meal lookup
+on:
+  push:
+    branches: [tmp/meal-lookup]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    env:
+      MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: lookup (encrypted output)
+        run: |
+          KEY=$(printf 'tp-meal-admin-v1:%s' "$MEAL_TOKEN" | sha256sum | cut -c1-64)
+          echo "::add-mask::$KEY"
+          curl -s -o /tmp/bk.json -w '%{http_code}\n' -H "x-admin-key: $KEY" -H "x-admin-actor: github-lookup" https://tp-meal-bot.jiadiliu101.workers.dev/admin/backup
+          curl -s -o /tmp/meal.json https://tp-dashboard-aeg.pages.dev/all/meal.json
+          node tmpl/lookup.mjs /tmp/meal.json /tmp/bk.json > /tmp/out.txt
+          openssl rand -hex 32 > /tmp/k.txt
+          openssl enc -aes-256-cbc -pbkdf2 -in /tmp/out.txt -out /tmp/out.enc -pass file:/tmp/k.txt
+          echo "ENC-KEY-BEGIN"; openssl pkeyutl -encrypt -pubin -inkey tmpl/pub.pem -pkeyopt rsa_padding_mode:oaep -in /tmp/k.txt | base64 -w0; echo; echo "ENC-KEY-END"
+          echo "ENC-DATA-BEGIN"; base64 -w0 /tmp/out.enc; echo; echo "ENC-DATA-END"
