@@ -2066,7 +2066,7 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state") ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state" || k === "dashwatch:state") ? k : null;
 }
 
 async function runTpBuyWatch(env) {
