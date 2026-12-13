@@ -3,6 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleUpdate } from "./bot.mjs";
 import { retierAdmin } from "./retier.mjs";
+import { transferAdmin } from "./transfer.mjs";
 import { handleAdmin, exportStore, saveToR2, sourceMeta, restoreLock } from "./backup.mjs";
 import { validateData, sourceState, dataTime, MAX_SH_DROP } from "./source.mjs";
 
@@ -167,7 +168,7 @@ export class MealStore extends DurableObject {
     if (path.startsWith("/admin/")) {
       const p = this.queue.then(() => handleAdmin(request, {
         store, env: this.env, storage: store, abort: (r) => this.ctx.abort(r),
-        extraRoutes: (req, url, actor) => retierAdmin(req, url, { store, env: this.env, actor, getData: () => this.getData(), getHealth: () => this.getHealth() }),
+        extraRoutes: (req, url, actor) => { const c = { store, env: this.env, actor, getData: () => this.getData(), getHealth: () => this.getHealth() }; return url.pathname.startsWith("/admin/transfer") ? transferAdmin(req, url, c) : retierAdmin(req, url, c); },
       }))
         .catch((e) => new Response(JSON.stringify({ error: errText(e) }), { status: 500 }));
       this.queue = p.then(() => {}, () => {});
