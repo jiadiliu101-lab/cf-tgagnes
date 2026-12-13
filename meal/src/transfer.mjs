@@ -1,4 +1,4 @@
-// 独立额度地址换号（2026-12-13 用户要求）：旧地址取消，新地址当独立额度，旧地址名下的报销记录原样搬到新地址。
+// 独立额度地址换号（2026-12-13 用户要求）：旧地址取消，新地址当一级，旧地址名下的报销记录原样搬到新地址。
 // 和调档一样分三步：preview（只读清单，编号由清单内容决定）→ apply（编号一致才执行，原子写入）→ undo（整批撤销）。
 // 只改三类键：pay:<旧>（搬走后删除）、pay:<新>（写入搬来的记录）、l1off:<旧>（取消，留历史）；原记录完整存在 mv:<编号>，不删任何历史。
 import { ledger, buildIndex, topL1, isAddr, norm, r2, TIER_USABLE } from "./rules.mjs";
@@ -20,7 +20,7 @@ export async function planTransfer(data, store, from, to, { level1 = LEVEL1, ext
   if (from === to) return { ok: false, problems: ["旧地址和新地址不能相同"] };
   const act = await activeLists(store, level1, extra);
   if (!act.extra.includes(from) && !act.level1.includes(from)) problems.push("旧地址现在不是一级 / 独立额度（或已经取消）");
-  if (!extra.includes(to)) problems.push("新地址还不在独立额度名单里（要先上线带新名单的版本）");
+  if (!level1.includes(to) && !extra.includes(to)) problems.push("新地址还不在一级名单里（要先上线带新名单的版本）");
   if (act.off.has(to)) problems.push("新地址的额度被取消过，先恢复再转");
   if (await store.get("tag:" + to)) problems.push("新地址有群里的社区备注，不能同时当独立额度");
   const payOld = (await store.get("pay:" + from)) || [];

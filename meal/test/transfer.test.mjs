@@ -1,4 +1,4 @@
-// 独立额度换号：旧地址取消，新地址当独立额度，报销记录原样搬过去；编号防过期；可撤销；不合并、不留负余额。
+// 独立额度换号：旧地址取消，新地址当一级，报销记录原样搬过去；编号防过期；可撤销；不合并、不留负余额。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planTransfer, applyTransfer, undoTransfer, transferAdmin } from "../src/transfer.mjs";
@@ -17,7 +17,7 @@ function data() {
   for (let i = 200; i < 214; i++) add(i, 20);
   return { root: A(1), generatedAt: NOW, sh, up };
 }
-const LEVEL1 = [UP], EXTRA = [OLD, NEW];
+const LEVEL1 = [UP, NEW], EXTRA = [OLD]; // 新地址是普通一级，不是独立额度
 const recs = [
   { date: "2026-12-07", amt: 268, note: "", at: 1, byName: "Lan" },
   { date: "2026-12-08", amt: 142, note: "", at: 2, byName: "Lan" },
@@ -94,7 +94,7 @@ test("撤销时新地址上之后新增的报销留在新地址", async () => {
 
 test("拒绝：新地址不在名单、已有报销或备注、旧地址已取消、地址相同", async () => {
   const s = memStore([["pay:" + OLD, recs]]);
-  assert.equal((await planTransfer(data(), s, OLD, NEW, { level1: LEVEL1, extra: [OLD] })).ok, false);
+  assert.equal((await planTransfer(data(), s, OLD, NEW, { level1: [UP], extra: [OLD] })).ok, false);
   assert.equal((await planTransfer(data(), s, OLD, OLD, opts)).ok, false);
   const s2 = memStore([["pay:" + OLD, recs], ["pay:" + NEW, [recs[0]]]]);
   assert.match((await planTransfer(data(), s2, OLD, NEW, opts)).problems.join(), /已经有 1 笔报销/);
