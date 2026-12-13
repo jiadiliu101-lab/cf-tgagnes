@@ -17,7 +17,7 @@ import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
-import { handleAgnesQueryUpdate, grantStore, parseGrantCmd, loadNotes, getAddr } from "./tpquery.js";
+import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
 import {
   parseDebateArgs,
   mentionText,
@@ -2111,8 +2111,6 @@ async function runTpDepositWatch(env) {
       lock,
       fetchFeed: async () => { const res = await fetch(base + DEPOSIT_FEED_PATH, { signal: AbortSignal.timeout(15_000), cf: { cacheTtl: 0 } }); if (!res.ok) throw new Error("deposits " + res.status); return res.json(); },
       send: text => sendMessageOnly(token, chatId, text),
-      getNotes: () => loadNotes(env),
-      getRec: a => getAddr(env, a),
     });
     if (r?.sent || r?.error || r?.skipped === "initialized") safeLog("deposit-watch", JSON.stringify(r).slice(0, 160));
     return r;
