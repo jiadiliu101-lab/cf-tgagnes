@@ -29,14 +29,48 @@ export function newDeposits(feed, state) {
   return { fresh, gap };
 }
 
-export function renderDeposits(fresh, { dataCutTime, gap } = {}) {
+export const LABEL_MAX_FETCH = 12; // 免费套餐每次调用最多 50 个子请求：最多查 12 个不同地址的上级链
+
+/**
+ * 每笔入金的网体图备注（2026-12-13 用户要求）：地址自己有备注就用自己的，
+ * 没有就取推荐关系往上最近一个有备注的上级（「伞下 xxx」）。
+ * getNotes(): {addr(小写): note}；getRec(addr): 地址文件（要 uplines，最近的上级在前）。出错 / 没有就不加备注，不影响通知。
+ */
+export async function labelDeposits(list, { getNotes, getRec, maxFetch = LABEL_MAX_FETCH } = {}) {
+  const out = new Map();
+  if (!list.length || !getNotes || !getRec) return out;
+  let notes;
+  try { notes = (await getNotes()) || {}; } catch { return out; }
+  const noteOf = a => String(notes[String(a || "").toLowerCase()] || "").trim();
+  let fetched = 0;
+  for (const t of list) {
+    const a = String(t.address || "").toLowerCase();
+    if (!a || out.has(a)) continue;
+    const own = noteOf(a);
+    if (own) { out.set(a, own); continue; }
+    if (fetched >= maxFetch) continue;
+    fetched++;
+    let rec = null;
+    try { rec = await getRec(a); } catch { rec = null; }
+    for (const u of (rec && rec.uplines) || []) {
+      const n = noteOf(u);
+      if (n) { out.set(a, "伞下 " + n); break; }
+    }
+  }
+  return out;
+}
+
+export function renderDeposits(fresh, { dataCutTime, gap, labels } = {}) {
   const total = fresh.reduce((s, t) => s + Number(t.amount || 0), 0);
   const byKind = {};
   for (const t of fresh) { const k = kindOf(t); const x = (byKind[k] ??= { n: 0, u: 0 }); x.n++; x.u += Number(t.amount || 0); }
   const head = `入金通知：新增 ${fresh.length} 笔，合计 ${fmtU(total)} U`;
   const kinds = Object.entries(byKind).map(([k, x]) => `${k} ${x.n} 笔 ${fmtU(x.u)} U`).join("；");
   const shown = fresh.slice(-MAX_LINES);
-  const lines = shown.map(t => `北京 ${bjTime(t.time)}｜${kindOf(t)}｜${fmtU(t.amount)} U｜${shortAddr(t.address)}`);
+  const lines = shown.map(t => {
+    const lb = labels && labels.get(String(t.address || "").toLowerCase());
+    return `北京 ${bjTime(t.time)}｜${kindOf(t)}｜${fmtU(t.amount)} U｜${shortAddr(t.address)}${lb ? "｜" + lb : ""}`;
+  });
   const hidden = fresh.length - shown.length;
   return [
     head,
@@ -50,7 +84,7 @@ export function renderDeposits(fresh, { dataCutTime, gap } = {}) {
 }
 
 /**
- * deps: { lock: {get,put}, fetchFeed(), send(text) }
+ * deps: { lock: {get,put}, fetchFeed(), send(text), getNotes?(), getRec?(addr) }
  * 返回 {sent|skipped|error, ...}，不抛错。发送失败不推进位置，下次重发。
  */
 export async function runDepositWatch(deps) {
@@ -68,7 +102,9 @@ export async function runDepositWatch(deps) {
   }
   const { fresh, gap } = newDeposits(feed, state);
   if (!fresh.length) return { skipped: "no-new" };
-  const r = await deps.send(renderDeposits(fresh, { dataCutTime: feed.dataCutTime, gap }));
+  let labels;
+  try { labels = await labelDeposits(fresh.slice(-MAX_LINES), { getNotes: deps.getNotes, getRec: deps.getRec }); } catch { labels = undefined; }
+  const r = await deps.send(renderDeposits(fresh, { dataCutTime: feed.dataCutTime, gap, labels }));
   if (!r?.ok) return { error: "send-failed", detail: r?.description || r?.skipped };
   const last = fresh[fresh.length - 1];
   await deps.lock.put(STATE_KEY, JSON.stringify({ block: last.block, logIndex: last.logIndex, at: Date.now() }));
