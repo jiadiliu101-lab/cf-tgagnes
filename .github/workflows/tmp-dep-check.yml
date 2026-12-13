@@ -1,0 +1,16 @@
+name: tmp dep check
+on:
+  push:
+    branches: [tmp/dep-check]
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          curl -s https://tp-dashboard-aeg.pages.dev/bot/deposits.json -o d.json
+          node -e '
+          const j=JSON.parse(require("fs").readFileSync("d.json","utf8"));
+          const bj=t=>new Date((t+8*3600)*1000).toISOString().slice(5,19).replace("T"," ");
+          console.log("generatedAt",bj(j.generatedAt),"dataCut",bj(j.dataCutTime),"count",j.count);
+          for(const t of j.tx.slice(0,12)) console.log(bj(t.time),t.block,t.logIndex,t.type,t.amount);
+          console.log("now",bj(Date.now()/1000));'
