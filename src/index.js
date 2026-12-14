@@ -267,9 +267,12 @@ export default {
 
   async scheduled(event, env, ctx) {
     // cron 每 10 分钟一次：日报/结算/清理只在北京 00:00、00:10、00:20 跑（和原来一样），求购补单提醒每次都查。
-    if (isDailyReportCron(event)) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
+    // 北京 00:03 的专用 cron（"3 16 * * *"）只跑日报 / 结算，其余检查照旧每 10 分钟一次。
+    const only0003 = String(event?.cron || "") === "3 16 * * *";
+    if (isDailyReportCron(event) && !only0003) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
     if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
+    if (only0003) return;
     ctx.waitUntil(runTpBuyWatch(env));
     ctx.waitUntil(armTpBalWatch(env)); // 余额监控自己每 2 分钟跑（BotStore 闹钟），这里只确认闹钟还在
     ctx.waitUntil(runTpDashWatch(env));
