@@ -57,9 +57,11 @@ async function check() {
   console.log("HOST_TG_BOT_TOKEN：", token ? (name ? "@" + name : "读不到机器人名（令牌不对？）") : "还没设");
   console.log("主看板最后定格日：", await lastFrozen(MAIN));
   console.log("备用看板最后定格日：", await lastFrozen(BACKUP));
-  const st = await fetch(BACKUP + "/api/settle?from=2026-12-17&to=2026-12-17", { headers: { authorization: "Bearer " + notesToken } })
+  const st = await fetch(BACKUP + "/api/settle?from=2026-12-17&to=2026-12-17", { headers: { "X-Edit-Token": notesToken } })
     .then(async (r) => [r.status, await r.json().catch(() => ({}))]).catch((e) => [String(e), {}]);
   console.log("备用看板结算接口：HTTP", st[0], "12-17 已锁定：", !!st[1]?.days?.["2026-12-17"]);
+  const m = await fetch(MAIN + "/api/settle").then(async (r) => r.status + " " + (await r.text()).slice(0, 40).replace(/\s+/g, " ")).catch((e) => String(e));
+  console.log("主看板结算接口（不带令牌）：", m);
   await oldAccountToday();
 }
 

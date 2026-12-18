@@ -444,6 +444,25 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
   return { ok: true, date, chars: text.length, text };
 }
 
+// 主看板的接口被 Cloudflare 当天额度挡住时（HTTP 429 / error code 1027），结算推送改读备用看板（TP_DASHBOARD_BACKUP_URL，
+// 同一份数据的复制），照原时间、原机器人、原私聊发；主看板正常时完全照旧。（2026-12-18 加）
+export async function pickSettleEnv(env, { fetchFn = fetch } = {}) {
+  const backup = String(env?.TP_DASHBOARD_BACKUP_URL || "").replace(/\/+$/, "");
+  const main = String(env?.TP_DASHBOARD_URL || DEFAULT_DASHBOARD).replace(/\/+$/, "");
+  if (!backup || backup === main) return env;
+  try {
+    const r = await fetchFn(main + "/api/settle", { headers: { "user-agent": UA }, signal: AbortSignal.timeout(10_000) });
+    const body = r.status === 429 || r.status >= 500 ? await r.text().catch(() => "") : "";
+    if (r.status === 429 || /error code:\s*1027/.test(body)) {
+      safeLog("settle-push main dashboard api blocked, using backup");
+      return Object.assign(Object.create(env), { TP_DASHBOARD_URL: backup });
+    }
+  } catch (e) {
+    safeLog("settle-push main probe failed", String(e && e.message || e).slice(0, 80));
+  }
+  return env;
+}
+
 export function isSettleCron(event) {
   const cron = String(event?.cron || "");
   if (/^(0|3|10|20) 16 \* \* \*$/.test(cron)) return true;

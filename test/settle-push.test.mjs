@@ -214,3 +214,21 @@ test("only 一级 is pushed: 二级/三级 roll up into nearest 一级 of the sa
   assert.match(t, /二级：孤儿/);
   assert.match(t, /合计（应结算）\s+独立业绩 6,000\.00\s+应结算 1,200\.00/);
 });
+
+test("pickSettleEnv: 主看板接口被额度挡住才改读备用看板", async () => {
+  const { pickSettleEnv } = await import("../src/tp-settle-push.mjs");
+  const env = { TP_DASHBOARD_URL: "https://main.example", TP_DASHBOARD_BACKUP_URL: "https://backup.example/", STORE: { tag: 1 } };
+  const blocked = async () => new Response("error code: 1027", { status: 429 });
+  const ok = async () => new Response("{}", { status: 401 });
+  const down = async () => { throw new Error("net"); };
+  const b = await pickSettleEnv(env, { fetchFn: blocked });
+  assert.equal(b.TP_DASHBOARD_URL, "https://backup.example");
+  assert.equal(b.STORE.tag, 1);
+  assert.equal(env.TP_DASHBOARD_URL, "https://main.example");
+  assert.equal(await pickSettleEnv(env, { fetchFn: ok }), env);
+  assert.equal(await pickSettleEnv(env, { fetchFn: down }), env);
+  const noBackup = { TP_DASHBOARD_URL: "https://main.example" };
+  let called = false;
+  assert.equal(await pickSettleEnv(noBackup, { fetchFn: async () => { called = true; return blocked(); } }), noBackup);
+  assert.equal(called, false);
+});

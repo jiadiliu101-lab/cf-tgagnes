@@ -15,7 +15,7 @@ import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watc
 import { runBalWatch, readBalances, EVERY_MS as BAL_EVERY_MS } from "./bal-watch.mjs";
 import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
-import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
+import { runSettlePushCron, isSettleCron, isDailyReportCron, pickSettleEnv } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd, handleGrantAdmin } from "./tpquery.js";
 import {
@@ -2201,7 +2201,7 @@ async function runTpDailyReport(event, env) {
 async function runTpSettlePush(event, env) {
   try {
     const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
-    return await runSettlePushCron(event, env, { lock });
+    return await runSettlePushCron(event, await pickSettleEnv(env), { lock });
   } catch (e) {
     safeLog("settle-push cron", e && e.message ? String(e.message).slice(0, 120) : "err");
     return { error: "cron-threw" };
