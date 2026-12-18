@@ -13,6 +13,8 @@ ALLOWED_CHAT_ID = "6911005579"
 TP_DASHBOARD_URL = "https://tp-dashboard-383.pages.dev"
 TP_GEMINI_MODEL = "gemini-3.5-flash-lite"
 AI_QA = "owner"
+# 授权没搬过来：不给主人逐群发「未授权群」私信（群里照样沉默，切回正式后照旧）。
+TPQ_QUIET_JOIN = "1"
 # 不设 TPQ_SERVER_URL：查询服务器读备注要经正式 Worker，备用时在本 Worker 里直接算。
 
 [[durable_objects.bindings]]
