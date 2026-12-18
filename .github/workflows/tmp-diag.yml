@@ -16,21 +16,10 @@ jobs:
       QT: ${{ secrets.QA_TG_BOT_TOKEN }}
       MT: ${{ secrets.MEAL_TG_BOT_TOKEN }}
     steps:
-      - name: round 4 - where the 12-13 Beijing burst came from (read-only)
+      - name: round 5 - check routes on test site vs production (read-only GETs, no tokens)
         run: |
-          S=2026-12-18T03:50:00Z; E=2026-12-18T05:30:00Z
-          gql() { jq -n --arg q "$1" --arg a "$ACC" --arg s "$S" --arg e "$E" '{query:$q,variables:{a:$a,s:$s,e:$e}}' > /tmp/q.json
-            curl -sS -m 60 -H "Authorization: Bearer $CF" -H 'content-type: application/json' --data @/tmp/q.json https://api.cloudflare.com/client/v4/graphql; }
-          echo "== workers 5-min by script, colo, event, http status"
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests subrequests} dimensions{scriptName datetimeFiveMinutes coloCode eventType httpResponseStatus}}}}}' > /tmp/w.json
-          jq -c '.errors' /tmp/w.json
-          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]? | [.dimensions.datetimeFiveMinutes,.dimensions.scriptName,.dimensions.coloCode,.dimensions.eventType,.dimensions.httpResponseStatus,.sum.requests,.sum.subrequests]|@tsv' /tmp/w.json | sort
-          echo "== kv 5-min"
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){kvOperationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests} dimensions{actionType datetimeFiveMinutes responseStatusCode result}}}}}' > /tmp/kv.json
-          jq -c '.errors' /tmp/kv.json
-          jq -r '.data.viewer.accounts[0].kvOperationsAdaptiveGroups[]? | [.dimensions.datetimeFiveMinutes,.dimensions.actionType,.dimensions.responseStatusCode,.dimensions.result,.sum.requests]|@tsv' /tmp/kv.json | sort
-          echo "== pages 1-min 04:50-05:20"
-          S=2026-12-18T04:50:00Z; E=2026-12-18T05:20:00Z
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){pagesFunctionsInvocationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests subrequests} quantiles{cpuTimeP50 cpuTimeP99} dimensions{scriptName status datetimeMinute}}}}}' > /tmp/p.json
-          jq -c '.errors' /tmp/p.json
-          jq -r '.data.viewer.accounts[0].pagesFunctionsInvocationsAdaptiveGroups[]? | [.dimensions.datetimeMinute,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.subrequests,.quantiles.cpuTimeP50,.quantiles.cpuTimeP99]|@tsv' /tmp/p.json | sort
+          for h in test.tp-dashboard-aeg.pages.dev tp-dashboard-aeg.pages.dev; do
+            for p in /api/zzz-not-real /api/.env /api/notes /api/refresh-status /; do
+              c=$(curl -sS -o /tmp/b -w '%{http_code}' -m 20 "https://$h$p"); echo "$h$p -> $c $(head -c 80 /tmp/b | tr -d '\n')"
+            done
+          done
