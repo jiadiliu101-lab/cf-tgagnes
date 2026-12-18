@@ -1,0 +1,36 @@
+# @TT996_bot 查业绩机器人：部署备用 Worker 并切过去 / 切回正式 Worker / 只读查看现在指向哪边。手动运行。
+# 详见 scripts/tt996-backup.sh。不打印任何令牌或密钥的值；不往群里发消息。
+name: TT996 backup bot
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "status（只读查看）/ deploy（部署备用并切过去）/ to-primary（旧账户恢复后切回）"
+        required: true
+        default: status
+        type: choice
+        options: [status, deploy, to-primary]
+concurrency:
+  group: tt996-backup
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 查业绩测试
+        if: inputs.action == 'deploy'
+        run: node --test test/tpquery.test.mjs
+      - name: ${{ inputs.action }}
+        env:
+          TT996_BOT_TOKEN: ${{ secrets.TT996_BOT_TOKEN }}
+          CLOUDFLARE_API_TOKEN_DASH: ${{ secrets.CLOUDFLARE_API_TOKEN_DASH }}
+          TP_NOTES_TOKEN: ${{ secrets.TP_NOTES_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash scripts/tt996-backup.sh "${{ inputs.action }}"
