@@ -13,7 +13,8 @@ const BASE = "/opt/tp-bots";
 const ETC = "/etc/tp-bots";
 const VAR = "/var/lib/tp-bots";
 const PORT = Number(process.env.TPB_AGENT_PORT || 8791);
-const HOST_LOCAL = "http://127.0.0.1:8800";
+// 8800 已被服务器上的 openmausbot 占用，本机接口用 18811；回应里必须是 app: "tp-bots" 才算自己的程序
+const HOST_LOCAL = "http://127.0.0.1:" + Number(process.env.TPB_LOCAL_PORT || 18811);
 const TLS_CERT = process.env.TPB_TLS_CERT || "/etc/sniper/dash-tls/fullchain.pem";
 const TLS_KEY = process.env.TPB_TLS_KEY || "/etc/sniper/dash-tls/key.pem";
 const MAX_BODY = 40 * 1024 * 1024;
@@ -61,7 +62,7 @@ const systemctl = (...a) => { try { return execFileSync("systemctl", a, { encodi
 async function waitHost(ms = 60000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    try { const r = await hostFetch("/health", { timeoutMs: 3000 }); if (r.status === 200) return r.json; } catch {}
+    try { const r = await hostFetch("/health", { timeoutMs: 3000 }); if (r.status === 200 && r.json && r.json.app === "tp-bots") return r.json; } catch {}
     await new Promise((r) => setTimeout(r, 1500));
   }
   return null;
@@ -94,6 +95,7 @@ const ops = {
   async status() {
     let host = null;
     try { host = (await hostFetch("/health", { timeoutMs: 5000 })).json; } catch {}
+    if (host && host.app !== "tp-bots") host = null;
     let mem = "";
     try { mem = sh("free", ["-m"]).split("\n").slice(0, 2).join(" | ").replace(/\s+/g, " "); } catch {}
     return { agent: AGENT_VERSION, current: current(), releases: releases(), state: readJson(path.join(VAR, "state.json"), {}), secretNames: secretNames(), host, service: systemctl("is-active", "tp-bots"), mem };
@@ -201,6 +203,7 @@ const handler = async (req, res) => {
     if (req.method === "GET" && u.pathname === "/health") {
       let host = null;
       try { host = (await hostFetch("/health", { timeoutMs: 4000 })).json; } catch {}
+      if (host && host.app !== "tp-bots") host = null;
       return send(200, { ok: !!host, ts: Date.now(), agent: AGENT_VERSION, host });
     }
     if (req.method === "GET" && u.pathname.startsWith("/media/")) {

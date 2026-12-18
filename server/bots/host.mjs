@@ -1,7 +1,7 @@
 // tp-bots 主程序：在自己的服务器上原样运行四个 Cloudflare Worker（同一份打包代码，Miniflare / workerd 运行时），
 // 机器人消息改用长轮询（getUpdates）取，再按原来 webhook 的路径交给对应 Worker；cron 按原来的表达式（UTC）定时触发。
 // 只有 state.json 里 active 的 Worker 才会收消息、跑 cron；其余只是装着，不对外做任何事。
-// 本机接口只监听 127.0.0.1:8800（给同机的 tp-bots-agent 用）。日志里不打印任何密钥。
+// 本机接口只监听 127.0.0.1:18811（给同机的 tp-bots-agent 用）。日志里不打印任何密钥。
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -12,7 +12,7 @@ import { parseCron, cronMatches } from "./cron.mjs";
 const APP = process.env.TPB_APP || "/opt/tp-bots/current";
 const ETC = process.env.TPB_ETC || "/etc/tp-bots";
 const VAR = process.env.TPB_VAR || "/var/lib/tp-bots";
-const LOCAL_PORT = Number(process.env.TPB_LOCAL_PORT || 8800);
+const LOCAL_PORT = Number(process.env.TPB_LOCAL_PORT || 18811);
 const PUBLIC_ORIGIN = process.env.TPB_PUBLIC_ORIGIN || "https://18-140-17-186.sslip.io:8791";
 const OWNER_ID = "6911005579";
 const TG = process.env.TPB_TG_BASE || "https://api.telegram.org";
@@ -194,7 +194,7 @@ async function cronTick(now) {
 
 // ---------- 本机接口 ----------
 const publicStatus = () => ({
-  ok: true, ts: Date.now(), version, startedAt: status.startedAt,
+  ok: true, app: "tp-bots", ts: Date.now(), version, startedAt: status.startedAt,
   active: Object.fromEntries(conf.workers.map((w) => [w.name, isActive(w.name)])),
   bots: Object.fromEntries(Object.entries(status.bots).map(([k, v]) => [k, { worker: v.worker, lastOkAgeSec: v.lastOk ? Math.round((Date.now() - v.lastOk) / 1000) : null, handled: v.handled, error: v.error ? v.error.slice(0, 80) : "", stopped: v.stopped || "" }])),
   crons: Object.fromEntries(Object.entries(status.crons).map(([k, v]) => [k, { ageSec: Math.round((Date.now() - v.at) / 1000), ok: v.ok }])),
