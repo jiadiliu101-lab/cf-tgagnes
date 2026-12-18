@@ -61,20 +61,24 @@ async function check() {
     .then(async (r) => [r.status, await r.json().catch(() => ({}))]).catch((e) => [String(e), {}]);
   console.log("备用看板结算接口：HTTP", st[0], "12-17 已锁定：", !!st[1]?.days?.["2026-12-17"]);
   const m = await fetch(MAIN + "/api/settle").then(async (r) => r.status + " " + (await r.text()).slice(0, 40).replace(/\s+/g, " ")).catch((e) => String(e));
-  console.log("主看板结算接口（不带令牌）：", m);
+  console.log("主看板结算接口（不带令牌）：", m, "→", (await mainBlocked()) ? "被挡住（今晚需要代发）" : "正常（旧机器人能自己发）");
   await oldAccountToday();
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 主看板的结算接口是否被额度挡住（429 / error code 1027）。挡住时旧账户的结算推送整晚发不出，才由这里代发；
-// 没挡住说明旧机器人能自己发，这里就不发，免得发两遍。
+// 主看板的结算接口是否被额度挡住。接口正常时不带令牌会回 401 的 JSON；额度用完时 Pages 改回静态页（404 网页）或回 429 / 1027。
+// 挡住时旧账户的结算推送整晚发不出，才由这里代发；接口正常说明旧机器人能自己发，这里就不发，免得发两遍。
 async function mainBlocked() {
-  try {
-    const r = await fetch(MAIN + "/api/settle", { signal: AbortSignal.timeout(15000) });
-    const t = await r.text().catch(() => "");
-    return r.status === 429 || /error code:\s*1027/.test(t);
-  } catch { return false; }
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await fetch(MAIN + "/api/settle", { signal: AbortSignal.timeout(15000) });
+      const type = r.headers.get("content-type") || "";
+      await r.text().catch(() => "");
+      return !((r.status === 401 || r.status === 200) && type.includes("json"));
+    } catch { await sleep(5000); }
+  }
+  return false; // 连不上主看板：不确定就不代发
 }
 
 async function run() {
