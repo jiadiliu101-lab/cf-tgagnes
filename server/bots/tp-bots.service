@@ -1,0 +1,37 @@
+[Unit]
+Description=TP 机器人（原 Cloudflare Worker 原样在本机运行，长轮询收消息）
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/tp-bots/current/host.mjs
+
+[Service]
+Type=simple
+User=tpbots
+Group=tpbots
+WorkingDirectory=/var/lib/tp-bots
+Environment=HOME=/var/lib/tp-bots
+Environment=XDG_CONFIG_HOME=/var/lib/tp-bots/.config
+Environment=PATH=/opt/tp-bots/node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node /opt/tp-bots/current/host.mjs
+# 查询服务器 / 中转的访问密钥（和 tpq-query 同一个文件），只本服务能读
+LoadCredential=agproxy_key:/etc/sniper/agproxy.secret
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+# 资源上限：不挤占同机的看板、交易程序和查询服务
+MemoryHigh=450M
+MemoryMax=600M
+CPUQuota=80%
+Nice=5
+TasksMax=256
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/tp-bots
+ReadOnlyPaths=/opt/tp-bots /etc/tp-bots
+
+[Install]
+WantedBy=multi-user.target

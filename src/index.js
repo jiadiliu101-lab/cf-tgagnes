@@ -29,6 +29,7 @@ import {
   clipDebate,
 } from "./debate.js";
 import { withTradeContext, fetchTradeSnapshot } from "./trade-snapshot-remote.mjs";
+import { handleSrv, kvDump, kvLoad, srvGate } from "./srv.mjs";
 import {
   HOST_BOT,
   AGENTS,
@@ -115,6 +116,18 @@ export default {
     // 密钥由 @TT996_bot Token 派生（sha256("tpq-backup-admin-v1:" + token)），不需要另外保存；正式 Worker 上这个入口不存在。
     if (request.method === "POST" && url.pathname === "/tpq/backup-admin" && String(env.TPQ_BACKUP_ADMIN || "") === "1") {
       return backupAdmin(request, env);
+    }
+
+    // 搬到自己服务器（tp-bots）用：导出本 Worker 的变量和群授权等数据、在服务器上导入。密钥由机器人 Token 派生，见 src/srv.mjs。
+    if (request.method === "POST" && (url.pathname === "/srv/export" || url.pathname === "/srv/import")) {
+      return handleSrv(request, env, { token: env.TELEGRAM_BOT_TOKEN, store: storeStub(env) });
+    }
+
+    // 仅备用 Worker（SRV_BOOTSTRAP=1）：服务器一次性安装用的安装包（只有安装脚本和部署入口，不含任何密钥）。
+    if (request.method === "GET" && url.pathname === "/srv/bootstrap" && String(env.SRV_BOOTSTRAP || "") === "1") {
+      const { default: b64 } = await import("./srv-bootstrap.js");
+      if (!b64) return new Response("no bundle", { status: 404 });
+      return new Response(b64, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
     }
 
     // 给自己的查询服务器下载代码包（tar.gz 的 base64，部署时由 server/build-bundle.sh 生成）。必须带 AGPROXY_KEY。
@@ -272,6 +285,17 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    // 搬到服务器后：服务器在线并接管时，Cloudflare 这边的 cron 不做事（避免重复发）；没设 SRV_HEALTH_URL 时直接照常。
+    if (!(await srvGate(env, {
+      worker: "cf-tgagnes",
+      bots: CF_SRV_BOTS,
+      gate: {
+        get: () => storeCall(env, "/srv/gate/get", {}).then((r) => r && r.value).catch(() => null),
+        put: (value) => storeCall(env, "/srv/gate/put", { value }).catch(() => {}),
+      },
+      notifyToken: "HOST_TG_BOT_TOKEN",
+      ownerId: env.ALLOWED_CHAT_ID,
+    }))) return;
     // cron 每 10 分钟一次：日报/结算/清理只在北京 00:00、00:10、00:20 跑（和原来一样），求购补单提醒每次都查。
     // 北京 00:03 的专用 cron（"3 16 * * *"）只跑日报 / 结算，其余检查照旧每 10 分钟一次。
     const only0003 = String(event?.cron || "") === "3 16 * * *";
@@ -285,6 +309,14 @@ export default {
     ctx.waitUntil(runTpDepositWatch(env));
   },
 };
+
+// 服务器连不上时要切回 Cloudflare 的机器人（变量名和原 webhook 路径）
+const CF_SRV_BOTS = [
+  { token: "TELEGRAM_BOT_TOKEN", secret: "WEBHOOK_SECRET", path: "/webhook" },
+  { token: "HOST_TG_BOT_TOKEN", secret: "WEBHOOK_SECRET_HOST", path: "/webhook/host" },
+  { token: "GEMINI_TG_BOT_TOKEN", secret: "WEBHOOK_SECRET_GEMINI", path: "/webhook/gemini" },
+  { token: "NVIDIA_TG_BOT_TOKEN", secret: "WEBHOOK_SECRET_NVIDIA", path: "/webhook/nvidia" },
+];
 
 export class BotStore {
   constructor(ctx, env) {
@@ -301,6 +333,13 @@ export class BotStore {
         return json({ ok: true });
       }
       const body = request.method === "GET" ? {} : await request.json().catch(() => ({}));
+      if (path === "/kv/dump") return json(await kvDump(this.ctx.storage, body));
+      if (path === "/kv/load") {
+        if (String(this.env.SRV_ALLOW_IMPORT || "") !== "1") return json({ error: "import disabled" }, 403);
+        return json(await kvLoad(this.ctx.storage, body));
+      }
+      if (path === "/srv/gate/get") return json({ value: (await this.ctx.storage.get("srv:gate")) || null });
+      if (path === "/srv/gate/put") { await this.ctx.storage.put("srv:gate", body.value || {}); return json({ ok: true }); }
       if (path.startsWith("/dev/")) {
         return json(await devStore(this.ctx.storage, path, body));
       }

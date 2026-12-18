@@ -22,3 +22,4 @@ relay/LIGHTSAIL.md
 *.tgz
 *.tar.gz
 .DS_Store
+server/bots/dist/

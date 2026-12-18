@@ -121,3 +121,6 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 每 10 分钟随 cron 读看板 `/bot/deposits.json`（看板 `lib/deposits-feed.mjs` 每次刷新生成：最近 500 笔认购 + 1000U 股东，含后台录入股东），把上次之后的新入金合成一条，由 @Chat_061bot（`HOST_TG_BOT_TOKEN`）私聊主人。最多逐条列 30 笔，其余只算进合计。
 - 位置存 store 的 `depwatch:state`（区块 + logIndex）。第一次运行只记下最新一笔，不补发旧的；发送失败不推进，下次重发。看板夜里 30 分钟刷新一次，通知也跟着慢。
 - 每笔显示完整地址（12-13 用户要求，方便去看板查）。曾试过加网体图备注（#52），但通知在入金后 10 分钟内发出，备注多半还没录，同天撤掉，通知里不带备注。
+
+## 自己服务器上的机器人（tp-bots，2026-12-18 起准备）
+见 `server/bots/README.md`。四个 Worker 原样跑在服务器 miniflare 里，长轮询收消息；操作走 `Server bots` 工作流（签名部署入口 8791）。Cloudflare 侧 `src/srv.mjs`：`/srv/export`、`/srv/import` 搬数据，`srvGate` 在服务器接管时让 cron 跳过、服务器长时间连不上时自动切回。

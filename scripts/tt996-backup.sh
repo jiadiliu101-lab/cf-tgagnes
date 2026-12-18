@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # @TT996_bot 查业绩机器人在正式 / 备用 Worker 之间切换（2026-12-18 加）。不打印任何令牌或密钥的值。
+#   bootstrap   只更新备用 Worker 的代码并带上服务器一次性安装包（/srv/bootstrap）；不动 webhook、不动密钥
 #   deploy      部署备用 Worker（备用账户，wrangler.backup.toml），设好密钥，把 @TT996_bot 的 webhook 指过去
 #   status      只读：看 @TT996_bot 的 webhook 现在指向哪边、排队几条、最近的报错
 #   to-primary  旧账户恢复后切回正式 Worker cf-tgagnes：给它设一个新的 WEBHOOK_SECRET，再把 webhook 指回去
@@ -84,6 +85,19 @@ case "$ACTION" in
     echo "切换前："; webhook_status
     set_webhook "$BASE/webhook" "$WS"
     sleep 5; echo "切换后："; webhook_status ;;
+
+  bootstrap)
+    need TT996_BOT_TOKEN CLOUDFLARE_API_TOKEN_DASH; check_bot
+    export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN_DASH"
+    ids=$(curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/accounts" | jq -r '[.result[]?.id] | join(" ")')
+    [ "$(echo "$ids" | wc -w)" = "1" ] && [ "$ids" != "$PRIMARY_ACCOUNT" ] || { echo "::error::备用令牌应当只看到备用账户"; exit 1; }
+    export CLOUDFLARE_ACCOUNT_ID="$ids"
+    node scripts/srv-ctl.mjs bootstrap src/srv-bootstrap.js
+    $WR deploy --config wrangler.backup.toml --var SRV_BOOTSTRAP:1
+    sub=$(curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/accounts/$ids/workers/subdomain" | jq -r '.result.subdomain // ""')
+    echo "安装包地址：https://cf-tgagnes-backup.$sub.workers.dev/srv/bootstrap"
+    node scripts/srv-ctl.mjs pubkey
+    webhook_status ;;
 
   auto)
     need TT996_BOT_TOKEN; check_bot

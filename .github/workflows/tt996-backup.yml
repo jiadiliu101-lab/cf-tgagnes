@@ -12,7 +12,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, to-primary, auto, groups, grant]
+        options: [status, deploy, to-primary, auto, groups, grant, bootstrap]
       grants:
         description: "grant 用：每行「群ID 0x根地址 [备注]」，多行用 ; 分隔"
         required: false

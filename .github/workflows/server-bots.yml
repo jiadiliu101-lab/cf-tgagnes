@@ -1,0 +1,54 @@
+# 自己服务器上的 tp-bots（机器人从 Cloudflare 搬过来后在这里跑）：部署代码、查看状态、看日志、回滚、接管开关。手动运行。
+# 详见 server/bots/README.md。不打印任何令牌或密钥的值；不往群里发消息。
+name: Server bots
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "health（只读）/ status（只读）/ logs（只读）/ deploy（推代码）/ rollback（回到某版本）/ restart / pubkey"
+        required: true
+        default: health
+        type: choice
+        options: [health, status, logs, deploy, rollback, restart, pubkey]
+      arg:
+        description: "rollback 填版本号；logs 填 agent 看部署入口日志"
+        required: false
+        default: ""
+concurrency:
+  group: server-bots
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TT996_BOT_TOKEN: ${{ secrets.TT996_BOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 单元测试
+        if: inputs.action == 'deploy'
+        run: node --test test/srv.test.mjs
+      - name: 打包四个 Worker
+        if: inputs.action == 'deploy'
+        run: |
+          npm i --no-save --no-package-lock --no-audit --no-fund wrangler@4.176.0
+          node server/bots/build.mjs
+      - name: ${{ inputs.action }}
+        env:
+          ARG: ${{ inputs.arg }}
+        run: |
+          set -euo pipefail
+          case "${{ inputs.action }}" in
+            health) node scripts/srv-ctl.mjs health ;;
+            pubkey) node scripts/srv-ctl.mjs pubkey ;;
+            status) node scripts/srv-ctl.mjs call status ;;
+            restart) node scripts/srv-ctl.mjs call restart ;;
+            logs) node scripts/srv-ctl.mjs call logs "$(jq -nc --arg u "$ARG" '{lines:150, unit:$u}')" | jq -r '.text // .' ;;
+            rollback) node scripts/srv-ctl.mjs call rollback "$(jq -nc --arg v "$ARG" '{version:$v}')" ;;
+            deploy) node scripts/srv-ctl.mjs deploy ;;
+          esac
