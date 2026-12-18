@@ -1,10 +1,10 @@
-# 旧账户额度用完的夜里，代发北京 00:00 的日报和结算推送（@Chat_061bot 私聊主人，内容和原来一样）。说明见 scripts/stand-in-push.mjs。
+# 旧账户额度用完的夜里，代发北京 00:00 的结算推送（@Chat_061bot 私聊主人，内容和原来一样）。说明见 scripts/stand-in-push.mjs。
 name: Stand-in midnight push
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: "check = 只读核对；run = 等到北京 00:03 起代发"
+        description: "check = 只读核对；run = 主看板接口被挡住时，北京 00:03 起代发结算推送"
         type: choice
         options: [check, run]
         default: check
