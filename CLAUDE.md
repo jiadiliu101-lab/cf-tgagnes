@@ -58,6 +58,11 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 数字来自看板 `all/bot/teams.json`（看板 `lib/team-report.mjs` 每次刷新生成）：范围 = 本人 + 伞下，遇到伞下另一个一级备注地址整条切掉（二级 / 三级不切）；伞下已领不含本人；团队卖出 TP = 范围内（含本人）求购市场卖出，新旧合约都算。看板没读到备注或数据超过 45 分钟没更新就不发。
 - 免费套餐每次调用最多 50 个外部请求：整点按每批 40 条分批发；同一群两条至少隔 3.2 秒。
 
+## @TT996_bot 备用 Worker（2026-12-18 起，`wrangler.backup.toml`、`scripts/tt996-backup.sh`）
+- 旧账户免费额度用完时，查业绩机器人切到备用账户的 `cf-tgagnes-backup`：Actions → TT996 backup bot，`deploy` 部署并切 webhook，`status` 只读查看指向哪边，`to-primary` 旧账户恢复后切回（会给正式 Worker 换一个新的 `WEBHOOK_SECRET`）。
+- 备用 Worker 没有 cron（日报、结算、入金、余额、刷新监控只由正式 Worker 发），读看板备用站，不走查询服务器。授权存在它自己的 BotStore，和正式的不共用；切回后正式的授权照旧。
+- 需要的 GitHub Secrets：`TT996_BOT_TOKEN`、`CLOUDFLARE_API_TOKEN_DASH`（备用账户令牌，账户 ID 从令牌读）、`TP_NOTES_TOKEN`（= 看板编辑密码）；切回用已有的 `CLOUDFLARE_API_TOKEN`。
+
 ## 查询卡片的大区 / 小区（2026-12-05 起，用户定的规则）
 - 大区 = 业绩最大的一条直推线（直推本人 + 其伞下），随业绩自动切换；小区 = 伞下 − 大区（其余直推线之和）。
 - 只有 1 个直推（一条线下去）：整个伞下都是大区，小区 0（小区 0 = 没有分支）；没有直推：大区 0、小区 0。

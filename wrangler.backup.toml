@@ -1,0 +1,24 @@
+# @TT996_bot（查业绩）备用 Worker，部署在备用 Cloudflare 账户（2026-12-18 旧账户免费额度被外部扫描用完时启用）。
+# 只接 @TT996_bot 的 webhook：没有 cron（日报、结算、入金、余额等提醒只由正式 Worker 发，避免两边重复）。
+# 账户 ID 不写在这里：部署时从备用账户的 API 令牌读出（.github/workflows/tt996-backup.yml）。
+# 授权等数据存在本 Worker 自己的 BotStore，和正式 Worker 不共用；切回正式 Worker 后原来的授权照旧。
+name = "cf-tgagnes-backup"
+main = "src/worker.js"
+compatibility_date = "2026-11-12"
+workers_dev = true
+
+[vars]
+ALLOWED_CHAT_ID = "6911005579"
+# 看板备用站（只读）；备注用 TP_NOTES_TOKEN 读，和正式站同一个编辑密码。
+TP_DASHBOARD_URL = "https://tp-dashboard-383.pages.dev"
+TP_GEMINI_MODEL = "gemini-3.5-flash-lite"
+AI_QA = "owner"
+# 不设 TPQ_SERVER_URL：查询服务器读备注要经正式 Worker，备用时在本 Worker 里直接算。
+
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "BotStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BotStore"]
