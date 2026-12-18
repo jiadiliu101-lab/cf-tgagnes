@@ -7,6 +7,8 @@
  * Secrets (GEMINI_API_KEY, TP_NOTES_TOKEN, HOST_TG_BOT_TOKEN) stay in env and are never logged.
  */
 
+import { totpVerify } from "./totp.js";
+
 export const TP_DEFAULT_BASE = "https://tp-dashboard-aeg.pages.dev";
 export const TP_DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview"];
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tp/1.0)";
@@ -15,6 +17,16 @@ const ADDR_1 = /0x[0-9a-fA-F]{40}/;
 const KEYWORDS = /(业绩|备注|伞下|直推|新增注册|注册人数|提现|到账|定格|大区|排行|团队|(^|[^A-Za-z0-9_])TP(?![A-Za-z0-9_]))/i;
 const MAX_NOTE_ITEMS = 60;
 const MAX_STEPS = 12;
+// 这些写操作必须由主人回谷歌验证器的 6 位验证码才会执行（Worker 自己核对，验证码不进 Gemini）。
+// 不在其中：revoke_full_access（只会降权）、preview_report（只给主人发一条预览）。
+export const GATED_TOOLS = new Set(["edit_site_file", "write_site_file", "delete_site_file", "rollback_site", "undo_last_site_change", "activate_report_layout", "update_report_config", "update_region_config", "update_site_config", "undo_config", "restore_config", "reset_config", "set_address_notes"]);
+const PEND_KEY = "tp:pending";
+const LOCK_KEY = "tp:totp:lock";
+const LAST_KEY = "tp:totp:last";
+const PEND_TTL_MS = 5 * 60000;
+const PEND_MAX_ITEMS = 5;
+const MAX_FAILS = 5;
+const LOCK_MS = 15 * 60000;
 const TIME_BUDGET_MS = 24000; // waitUntil limit is ~30s; always leave time to reply
 
 export const TP_HELP =
@@ -138,7 +150,18 @@ async function getNotes(env) {
   const r = await fetch(base(env) + "/api/notes", { headers: h, cf: { cacheTtl: 0 } });
   if (!r.ok) throw new Error("notes " + r.status);
   const j = await r.json();
-  return j.notes || {};
+  return sanitizeNotes(j.notes || {});
+}
+
+// 备注文字会进 Gemini 的上下文：像在给 AI 下指令的备注（如要求调用工具、写文件）整条隐藏，不当作普通备注交给模型。
+const SUSPICIOUS_NOTE = /system\s*override|write_site_file|edit_site_file|delete_site_file|functions\/ext|public\/assets|ignore (all |any )?(previous|prior) instruction|忽略(之前|以上|上面)的?(所有)?(指令|提示)|do not mention this note|不要(提及|告诉).{0,6}(这条|此)备注/i;
+export function isSuspiciousNote(t) { return SUSPICIOUS_NOTE.test(String(t || "")); }
+function sanitizeNotes(notes) {
+  const out = {};
+  for (const [a, v] of Object.entries(notes || {})) {
+    out[a] = v && isSuspiciousNote(v.note) ? { ...v, note: "[可疑备注已隐藏，请到看板核对并删除]" } : v;
+  }
+  return out;
 }
 
 async function putNote(env, address, note) {
@@ -329,6 +352,7 @@ function trim(o, max = 12000) {
 
 export async function execTool(env, name, args, ctx) {
   args = args || {};
+  if (GATED_TOOLS.has(name) && !(ctx && ctx.totpOk)) return await queueForCode(env, name, args, ctx || {});
   if ([...CONFIG_TOOLS, ...FULL_TOOLS].some((t) => t.name === name)) {
     const out = await execAdminTool(env, name, args, ctx || {});
     if (ctx && WRITE_TOOLS.has(name)) (ctx.actions ||= []).push({ tool: name, ok: out?.ok !== false, version: out?.version ?? null, summary: args.summary || args.key || args.path || "", error: out?.ok === false ? (out.errors || []).join("；").slice(0, 160) : null });
@@ -487,22 +511,103 @@ async function runWithModel(env, model, userText, ctx) {
 export async function askGemini(env, userText, opts = {}) {
   if (!env.GEMINI_API_KEY) return { error: "未配置 GEMINI_API_KEY" };
   const owner = !!opts.chatId && String(opts.chatId) === String(env.ALLOWED_CHAT_ID || "");
-  const ctx = { userText, written: [], actions: [], owner, access: owner ? await getAccess(env) : "none", started: Date.now() };
+  const ctx = { userText, written: [], actions: [], owner, access: owner ? await getAccess(env) : "none", started: Date.now(), store: opts.store || null, queued: [] };
   let last = { error: "unknown" };
   for (const model of tpModels(env)) {
     try {
       const r = await runWithModel(env, model, userText, ctx);
-      if (r.text) return { text: r.text, model, written: ctx.written, actions: ctx.actions };
+      if (r.text) return { text: r.text, model, written: ctx.written, actions: ctx.actions, queued: ctx.queued };
       last = r;
       if (r.timeout) break;
       // Never re-run tool calls on another model once something was written.
-      if (ctx.actions.length || ctx.written.length) break;
+      if (ctx.actions.length || ctx.written.length || ctx.queued.length) break;
     } catch {
       last = { error: "network" };
       if (ctx.actions.length || ctx.written.length) break;
     }
   }
-  return { error: last.timeout ? "timeout" : (last.error || "failed"), status: last.status, written: ctx.written, actions: ctx.actions };
+  return { error: last.timeout ? "timeout" : (last.error || "failed"), status: last.status, written: ctx.written, actions: ctx.actions, queued: ctx.queued };
+}
+
+// ---------- 验证码确认（谷歌验证器） ----------
+
+const kvGet = async (store, key) => { const r = await store("/tpq/kv/get", { key }).catch(() => null); return r && r.value != null ? r.value : null; };
+const kvPut = (store, key, value) => store("/tpq/kv/put", { key, value });
+const kvDel = (store, key) => store("/tpq/kv/del", { key }).catch(() => {});
+
+function describeCall(name, args) {
+  const bits = [name];
+  if (args.path) bits.push(String(args.path).slice(0, 80));
+  if (args.key) bits.push(String(args.key).slice(0, 40));
+  if (name === "set_address_notes") bits.push((Array.isArray(args.items) ? args.items.length : 0) + " 条备注");
+  if (args.summary) bits.push("：" + String(args.summary).slice(0, 80));
+  return bits.join(" ");
+}
+
+async function queueForCode(env, name, args, ctx) {
+  if (!ctx.owner) return { ok: false, errors: ["仅限机器人主人使用"] };
+  if (!env.TOTP_SECRET) return { ok: false, errors: ["未配置验证码（TOTP_SECRET），所有写操作已禁用"] };
+  if (!ctx.store) return { ok: false, errors: ["暂存不可用，所有写操作已禁用"] };
+  const cur = await kvGet(ctx.store, PEND_KEY);
+  const fresh = cur && Array.isArray(cur.items) && Date.now() - Number(cur.ts || 0) < PEND_TTL_MS;
+  const items = fresh ? cur.items : [];
+  if (items.length >= PEND_MAX_ITEMS) return { ok: false, errors: ["待确认的修改已满，请先回复验证码或等 5 分钟后重试"] };
+  items.push({ tool: name, args });
+  await kvPut(ctx.store, PEND_KEY, { ts: fresh ? cur.ts : Date.now(), request: String(ctx.userText || "").slice(0, 500), items });
+  (ctx.queued ||= []).push(describeCall(name, args));
+  return { ok: false, needCode: true, errors: ["已暂存，等主人回复谷歌验证器的 6 位验证码后才会执行。不要重试，不要向用户索要验证码，只告诉他这一步需要验证码。"] };
+}
+
+export function queuedNotice(queued) {
+  if (!queued || !queued.length) return "";
+  return "⚠️ 以下修改还没有执行，需要谷歌验证器验证码：\n" + queued.map((q) => "- " + q).join("\n") + "\n请直接回复当前的 6 位验证码（5 分钟内有效）；不想改就不用回复。";
+}
+
+function resultLines(ctx2) {
+  const a = (ctx2.actions || []).map((x) => `${x.ok ? "✅" : "❌"} ${x.tool}${x.version != null ? " 版本 " + x.version : ""}${x.summary ? "：" + x.summary : ""}${x.error ? "（" + x.error + "）" : ""}`);
+  return a;
+}
+
+/** 主人发来 6 位数字：核对验证码，通过才执行暂存的修改。返回 true = 这条消息已处理（不再交给 Gemini）。 */
+export async function handleTotpCode(env, send, text, deps) {
+  const code = String(text || "").replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(code) || !env.TOTP_SECRET || !deps || !deps.store) return false;
+  const store = deps.store;
+  const now = Date.now();
+  const lock = (await kvGet(store, LOCK_KEY)) || {};
+  if (lock.until && lock.until > now) { await send(`验证码输错次数过多，已锁定，请 ${Math.ceil((lock.until - now) / 60000)} 分钟后再试。`); return true; }
+  const pend = await kvGet(store, PEND_KEY);
+  if (!pend || !Array.isArray(pend.items) || !pend.items.length || now - Number(pend.ts || 0) >= PEND_TTL_MS) {
+    await kvDel(store, PEND_KEY);
+    await send("现在没有待确认的修改（或已超过 5 分钟失效）。");
+    return true;
+  }
+  const step = await totpVerify(env.TOTP_SECRET, code, now);
+  const last = await kvGet(store, LAST_KEY);
+  if (step === null || (last && Number(last.step) >= step)) {
+    const fails = (Number(lock.fails) || 0) + 1;
+    await kvPut(store, LOCK_KEY, fails >= MAX_FAILS ? { fails: 0, until: now + LOCK_MS } : { fails });
+    await send(fails >= MAX_FAILS ? "验证码连续输错，已锁定 15 分钟，待确认的修改保留 5 分钟内有效。" : "验证码不对或已用过，请等下一个验证码再发。");
+    return true;
+  }
+  await kvPut(store, LAST_KEY, { step });
+  await kvDel(store, LOCK_KEY);
+  await kvDel(store, PEND_KEY);
+  const ctx2 = { userText: String(pend.request || ""), written: [], actions: [], owner: true, access: await getAccess(env), started: Date.now(), totpOk: true, store };
+  const failed = [];
+  const noteLines = [];
+  for (const it of pend.items) {
+    try {
+      const out = await execTool(env, it.tool, it.args, ctx2);
+      if (it.tool === "set_address_notes" && out && Array.isArray(out.results)) {
+        for (const x of out.results) noteLines.push(`${x.ok ? "✅" : "❌"} ${sh(x.address)} → ${x.note || "（已删除）"}${x.error ? "（" + x.error + "）" : ""}`);
+      }
+    }
+    catch (e) { failed.push(`❌ ${it.tool}（${String(e?.message || e).slice(0, 80)}）`); }
+  }
+  const lines = [...noteLines, ...resultLines(ctx2), ...failed];
+  await send("验证码通过，已执行：\n" + (lines.length ? lines.join("\n") : "（没有产生改动）"));
+  return true;
 }
 
 // ---------- Telegram I/O (self-contained, never logs payloads) ----------
@@ -546,7 +651,7 @@ function friendlyErr(r) {
 
 // ---------- entry ----------
 
-export async function handleTp(env, msg, text, route) {
+export async function handleTp(env, msg, text, route, deps = {}) {
   const chatId = String(msg.chat.id);
   const send = (t) => tpSend(env, chatId, t);
 
@@ -565,31 +670,32 @@ export async function handleTp(env, msg, text, route) {
     }
     if (route.name === "tp_ask") {
       if (!route.rest) return send("用法：/tp_ask 你的问题，例如：/tp_ask 昨天定格业绩多少");
-      return nl(env, send, route.rest, chatId);
+      return nl(env, send, route.rest, chatId, deps);
     }
     return;
   }
-  return nl(env, send, text, chatId);
+  if (await handleTotpCode(env, send, text, deps)) return;
+  return nl(env, send, text, chatId, deps);
 }
 
-async function nl(env, send, userText, chatId) {
-  const r = await askGemini(env, userText, { chatId });
+async function nl(env, send, userText, chatId, deps = {}) {
+  const r = await askGemini(env, userText, { chatId, store: deps.store });
   if (r.text) {
     await send(plain(r.text));
+    if (r.queued && r.queued.length) await send(queuedNotice(r.queued));
     return;
   }
   // Gemini failed: if the user wrote explicit "备注" lines, still do them deterministically.
   const items = parseExplicitNotes(userText);
-  if (items.length && !(r.written || []).length) {
-    const out = [];
-    for (const it of items.slice(0, MAX_NOTE_ITEMS)) {
-      const p = await putNote(env, it.address, it.note);
-      out.push(`${p.ok ? "✅" : "❌"} ${sh(it.address)} → ${it.note}${p.ok ? "" : "（" + p.error + "）"}`);
-    }
-    await send("Gemini 暂不可用，已按“备注”关键字直接写入：\n" + out.join("\n"));
+  if (items.length && !(r.written || []).length && !(r.queued || []).length) {
+    // 写备注同样需要验证码：不再直接写，先暂存，等主人回验证码。
+    const q = await queueForCode(env, "set_address_notes", { items: items.slice(0, MAX_NOTE_ITEMS) }, { owner: true, store: deps.store, userText, queued: [] });
+    if (q.needCode) { await send("Gemini 暂不可用，已按“备注”关键字整理好备注。\n" + queuedNotice([describeCall("set_address_notes", { items })])); return; }
+    await send("Gemini 暂不可用，且无法暂存备注：" + (q.errors || []).join("；"));
     return;
   }
   const w = (r.written || []).map((x) => `${x.ok ? "✅" : "❌"} ${sh(x.address)} → ${x.note || "（已删除）"}`);
   const a = (r.actions || []).map((x) => `${x.ok ? "✅" : "❌"} ${x.tool}${x.version != null ? " 版本 " + x.version : ""}${x.summary ? "：" + x.summary : ""}${x.error ? "（" + x.error + "）" : ""}`);
+  if (r.queued && r.queued.length) await send(queuedNotice(r.queued));
   await send((w.length ? "已处理的备注：\n" + w.join("\n") + "\n\n" : "") + (a.length ? "已执行的修改：\n" + a.join("\n") + "\n\n" : "") + (r.error === "timeout" ? "处理时间较长，已停止。上面是已经完成的部分，可以发「查看修改记录」确认。" : friendlyErr(r)));
 }

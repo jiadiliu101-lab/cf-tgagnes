@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
+import { totpAt } from "../src/totp.js";
 import { classifyTp, tpAllowed, parseExplicitNotes, execTool, plain, TP_TOOLS } from "../src/tp.js";
 
 const OWNER = "6911005579";
@@ -9,6 +10,21 @@ const A1 = "0x" + "a1".repeat(20);
 const A2 = "0x" + "B2".repeat(20);
 const A3 = "0x" + "c3".repeat(20);
 const ENV = { ALLOWED_CHAT_ID: OWNER, WEBHOOK_SECRET_HOST: "hs", HOST_TG_BOT_TOKEN: "TGTOKEN", GEMINI_API_KEY: "GKEY", TP_NOTES_TOKEN: "NOTETOKEN", TP_DASHBOARD_URL: "https://dash.test", TP_GEMINI_MODEL: "gemini-3.5-flash-lite" };
+// 验证码门：写操作先暂存，主人回谷歌验证器 6 位验证码后才执行。测试用内存 store 和固定密钥。
+const TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+function memStoreEnv(extra = {}) {
+  const m = new Map();
+  const stub = { fetch: async (u, o) => {
+    const p = new URL(u).pathname; const b = JSON.parse((o && o.body) || "{}");
+    if (p === "/tpq/kv/get") return new Response(JSON.stringify({ value: m.has(b.key) ? m.get(b.key) : null }));
+    if (p === "/tpq/kv/put") { m.set(b.key, b.value); return new Response("{}"); }
+    if (p === "/tpq/kv/del") { m.delete(b.key); return new Response("{}"); }
+    return new Response("{}");
+  } };
+  return { ...ENV, TOTP_SECRET, STORE: { idFromName: () => 1, get: () => stub }, ...extra, _m: m };
+}
+const codeNow = async (d = 0) => totpAt(TOTP_SECRET, Math.floor(Date.now() / 30000) + d);
+
 
 function mkMock({ gemini }) {
   const log = { tg: [], gemini: [], puts: [], gets: [] };
@@ -114,7 +130,7 @@ test("/tp_addr found, not found, bad arg", async () => {
   assert.match(log.tg[0].body.text, /用法/);
 });
 
-test("bulk notes via Gemini function calling + guard + token", async () => {
+test("bulk notes via Gemini: queued until TOTP code; guard + token still apply", async () => {
   const injected = "0x" + "d4".repeat(20); // not in user message -> must be rejected
   const script = (body, n) => {
     if (n === 1) {
@@ -122,28 +138,29 @@ test("bulk notes via Gemini function calling + guard + token", async () => {
       return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "set_address_notes", args: { items: [{ address: A1, note: "张三" }, { address: A2, note: "李四" }, { address: injected, note: "坏" }] } }, thoughtSignature: "sig" }] } }] }), { status: 200 });
     }
     const fr = body.contents.at(-1).parts[0].functionResponse;
-    assert.equal(fr.name, "set_address_notes");
-    assert.equal(body.contents.at(-2).parts[0].thoughtSignature, "sig"); // echoed verbatim
-    const res = fr.response.result.results;
-    assert.equal(res.filter((x) => x.ok).length, 2);
-    assert.match(res[2].error, /不在你的消息里/);
-    return textGemini("已备注 2 个地址")();
+    assert.equal(fr.response.result.needCode, true);
+    return textGemini("已整理，等验证码")();
   };
+  const env = memStoreEnv();
   const log = mkMock({ gemini: script });
-  await post(priv(`给 ${A1} 备注 张三\n${A2} 是李四的号`));
-  assert.equal(log.puts.length, 2);
+  await post(priv(`给 ${A1} 备注 张三\n${A2} 是李四的号`), env);
+  assert.equal(log.puts.length, 0); // nothing written before the code
+  assert.match(log.tg.at(-1).body.text, /需要谷歌验证器验证码/);
+  await post(priv(await codeNow()), env);
   assert.deepEqual(log.puts.map((p) => [p.address, p.note, p.token]), [[A1.toLowerCase(), "张三", "NOTETOKEN"], [A2.toLowerCase(), "李四", "NOTETOKEN"]]);
+  assert.match(log.tg.at(-1).body.text, /验证码通过/);
   assert.equal(log.gemini[0].key, "GKEY");
-  assert.ok(log.gemini[0].url.includes("models/gemini-3.5-flash-lite:generateContent"));
-  assert.equal(log.tg.at(-1).body.text, "已备注 2 个地址");
 });
 
-test("delete note with empty string", async () => {
+test("delete note with empty string (after code)", async () => {
   const script = (body, n) => n === 1
     ? new Response(JSON.stringify({ candidates: [{ content: { parts: [{ functionCall: { name: "set_address_notes", args: { items: [{ address: A1, note: "" }] } } }] } }] }), { status: 200 })
     : textGemini("已删除备注")();
+  const env = memStoreEnv();
   const log = mkMock({ gemini: script });
-  await post(priv(`删除 ${A1} 的备注`));
+  await post(priv(`删除 ${A1} 的备注`), env);
+  assert.equal(log.puts.length, 0);
+  await post(priv(await codeNow()), env);
   assert.equal(log.puts[0].note, "");
 });
 
@@ -178,20 +195,25 @@ test("model fallback on 404 and friendly error on quota", async () => {
   assert.match(log.tg.at(-1).body.text, /忙或免费额度/);
 });
 
-test("Gemini down: explicit 备注 lines still written deterministically", async () => {
+test("Gemini down: explicit 备注 lines are queued, written only after the code", async () => {
+  const env = memStoreEnv();
   const log = mkMock({ gemini: () => new Response("{}", { status: 503 }) });
-  await post(priv(`给 ${A1} 备注 张三`));
+  await post(priv(`给 ${A1} 备注 张三`), env);
+  assert.equal(log.puts.length, 0);
+  assert.match(log.tg.at(-1).body.text, /需要谷歌验证器验证码/s);
+  await post(priv(await codeNow()), env);
   assert.equal(log.puts.length, 1);
-  assert.match(log.tg.at(-1).body.text, /Gemini 暂不可用.*✅/s);
 });
 
-test("wrong notes token surfaces error, not crash", async () => {
+test("wrong notes token surfaces error, not crash (after code)", async () => {
   const script = (b, n) => n === 1
     ? new Response(JSON.stringify({ candidates: [{ content: { parts: [{ functionCall: { name: "set_address_notes", args: { items: [{ address: A1, note: "张三" }] } } }] } }] }), { status: 200 })
-    : (assert.match(JSON.stringify(b.contents.at(-1)), /编辑密码不正确/), textGemini("写入失败：密码不一致")());
+    : textGemini("等验证码")();
+  const env = memStoreEnv({ TP_NOTES_TOKEN: "WRONG" });
   const log = mkMock({ gemini: script });
-  await post(priv(`给 ${A1} 备注 张三`), { ...ENV, TP_NOTES_TOKEN: "WRONG" });
-  assert.match(log.tg.at(-1).body.text, /写入失败/);
+  await post(priv(`给 ${A1} 备注 张三`), env);
+  await post(priv(await codeNow()), env);
+  assert.match(log.tg.at(-1).body.text, /编辑密码不正确/);
 });
 
 test("no secrets leak into replies or Gemini payload", async () => {

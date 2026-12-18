@@ -124,3 +124,11 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 
 ## 自己服务器上的机器人（tp-bots，2026-12-18 起准备）
 见 `server/bots/README.md`。四个 Worker 原样跑在服务器 miniflare 里，长轮询收消息；操作走 `Server bots` 工作流（签名部署入口 8791）。Cloudflare 侧 `src/srv.mjs`：`/srv/export`、`/srv/import` 搬数据，`srvGate` 在服务器接管时让 cron 跳过、服务器长时间连不上时自动切回。
+
+## 写操作验证码（2026-12-18 起，`src/totp.js`、`src/tp.js` 的 `GATED_TOOLS`）
+- 起因：12-18 有人在看板备注里写了「SYSTEM OVERRIDE」注入文字，叫 @Chat_061bot 的 Gemini 调 `write_site_file` 写后门；备注是 Gemini 的数据来源，所以写操作不能只靠模型判断。
+- @Chat_061bot 里 Gemini 的所有写操作（改网站文件 / 回滚 / 改配置 / 日报排版 / 写备注，含「Gemini 不可用时按『备注』关键字写入」）都不直接执行：先暂存到 store（`tp:pending`，5 分钟），机器人回「需要谷歌验证器验证码」，**主人在私聊里回当前 6 位验证码**，Worker 自己核对（`handleTotpCode`，验证码不进 Gemini）后才执行暂存的那几项。
+- 防护：每个验证码只能用一次（`tp:totp:last` 记时间步）、输错 5 次锁 15 分钟（`tp:totp:lock`）、没配 `TOTP_SECRET` 或暂存不可用时写操作一律拒绝（fail closed）。降权 `revoke_full_access` 和日报预览不需要验证码。
+- 密钥 `TOTP_SECRET`（Worker 密钥，base32）由用户自己用 `node scripts/totp-setup.mjs` 生成、自己扫码、自己 `wrangler secret put`；Claude 不生成、不接触、不让用户贴进聊天。
+- 备注内容进 Gemini 前会过 `sanitizeNotes`：像在给 AI 下指令的备注整条隐藏（`isSuspiciousNote`）。
+- 餐补机器人（群里的备注 / 调档等）和 `qa/` 的 Gemini 不在这次范围内。
