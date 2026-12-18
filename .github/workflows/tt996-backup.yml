@@ -12,7 +12,11 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, to-primary, auto]
+        options: [status, deploy, to-primary, auto, groups, grant]
+      grants:
+        description: "grant 用：每行「群ID 0x根地址 [备注]」，多行用 ; 分隔"
+        required: false
+        default: ""
 concurrency:
   group: tt996-backup
   cancel-in-progress: false
@@ -36,4 +40,5 @@ jobs:
           CLOUDFLARE_API_TOKEN_DASH: ${{ secrets.CLOUDFLARE_API_TOKEN_DASH }}
           TP_NOTES_TOKEN: ${{ secrets.TP_NOTES_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GRANT_LINES: ${{ inputs.grants }}
         run: bash scripts/tt996-backup.sh "${{ inputs.action || 'auto' }}"

@@ -17,7 +17,7 @@ import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
-import { handleAgnesQueryUpdate, grantStore, parseGrantCmd } from "./tpquery.js";
+import { handleAgnesQueryUpdate, grantStore, parseGrantCmd, handleGrantAdmin } from "./tpquery.js";
 import {
   parseDebateArgs,
   mentionText,
@@ -109,6 +109,12 @@ export default {
 
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
       return new Response("ok");
+    }
+
+    // 仅备用 Worker（wrangler.backup.toml 设 TPQ_BACKUP_ADMIN=1）：GitHub 工作流批量查看已见群、写入群授权。
+    // 密钥由 @TT996_bot Token 派生（sha256("tpq-backup-admin-v1:" + token)），不需要另外保存；正式 Worker 上这个入口不存在。
+    if (request.method === "POST" && url.pathname === "/tpq/backup-admin" && String(env.TPQ_BACKUP_ADMIN || "") === "1") {
+      return backupAdmin(request, env);
     }
 
     // 给自己的查询服务器下载代码包（tar.gz 的 base64，部署时由 server/build-bundle.sh 生成）。必须带 AGPROXY_KEY。
@@ -2326,4 +2332,38 @@ function json(obj, status = 200) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+
+async function backupAdminKey(env) {
+  const t = String(env.TELEGRAM_BOT_TOKEN || "");
+  if (!t) return "";
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tpq-backup-admin-v1:" + t));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** 备用 Worker 的管理入口：{op:"seen"} 返回已见群和已有授权；{op:"cmd", cmd:"/grant 群ID 0x根 备注"} 走和主人私聊一样的授权逻辑。 */
+async function backupAdmin(request, env) {
+  const key = await backupAdminKey(env);
+  if (!key || !safeEqual(request.headers.get("x-admin-key") || "", key)) return new Response("forbidden", { status: 403 });
+  let body;
+  try { body = await request.json(); } catch { return new Response("bad json", { status: 400 }); }
+  const store = (path, b) => storeCall(env, path, b);
+  if (body && body.op === "seen") {
+    const seen = (await store("/tpq/seen/list", {})).seen || [];
+    const grants = (await store("/tpq/grant/list", {})).grants || [];
+    return new Response(JSON.stringify({ seen, grants }), { headers: { "content-type": "application/json" } });
+  }
+  if (body && body.op === "cmd") {
+    const cmd = String(body.cmd || "").trim();
+    if (!/^\/(grant|bind)\s/i.test(cmd)) return new Response("only /grant or /bind", { status: 400 });
+    const replies = [];
+    const handled = await handleGrantAdmin(env, cmd, {
+      reply: async (t) => { replies.push(String(t)); },
+      store,
+      agnesTg: (m, p) => tg(env, m, p),
+    });
+    return new Response(JSON.stringify({ handled, replies }), { headers: { "content-type": "application/json" } });
+  }
+  return new Response("unknown op", { status: 400 });
 }

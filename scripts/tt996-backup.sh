@@ -114,5 +114,12 @@ case "$ACTION" in
     set_webhook "$BASE/webhook" "$WS"
     sleep 5; echo "切换后："; webhook_status ;;
 
+  groups|grant)
+    need TT996_BOT_TOKEN CLOUDFLARE_API_TOKEN_DASH TP_NOTES_TOKEN; check_bot
+    sub=$(curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN_DASH" "$API/accounts" | jq -r '.result[0].id' | xargs -I{} curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN_DASH" "$API/accounts/{}/workers/subdomain" | jq -r '.result.subdomain // ""')
+    [ -n "$sub" ] || { echo "::error::读不到备用账户的 workers.dev 子域名"; exit 1; }
+    export BACKUP_BASE="https://cf-tgagnes-backup.$sub.workers.dev" DASH_BASE="https://tp-dashboard-383.pages.dev"
+    if [ "$ACTION" = groups ]; then node scripts/tt996-groups.mjs list; else node scripts/tt996-groups.mjs apply; fi ;;
+
   *) echo "::error::未知操作 $ACTION"; exit 1 ;;
 esac
