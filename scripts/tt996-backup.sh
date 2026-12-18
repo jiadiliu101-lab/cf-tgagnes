@@ -33,6 +33,14 @@ set_webhook() { # $1 = url, $2 = secret
   [ "$(echo "$r" | jq -r .ok)" = "true" ] || exit 1
 }
 
+wait_secret() { # $1 = base url, $2 = secret。密钥刚设好要几秒到一两分钟才在各地生效。
+  for i in $(seq 1 24); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST -H "X-Telegram-Bot-Api-Secret-Token: $2" -H 'content-type: application/json' --data '{}' "$1/webhook" || true)
+    echo "带新密钥的空 webhook 请求 $i：HTTP $code"; [ "$code" = "200" ] && return 0; sleep 5
+  done
+  return 1
+}
+
 wait_health() { # $1 = base url
   for i in $(seq 1 20); do
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$1/health" || true)
@@ -72,8 +80,7 @@ case "$ACTION" in
     $WR secret bulk "$f" --config wrangler.backup.toml; rm -f "$f"
     BASE="https://cf-tgagnes-backup.$sub.workers.dev"
     wait_health "$BASE" || { echo "::error::备用 Worker 健康检查不通过，webhook 没切"; exit 1; }
-    code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST -H "X-Telegram-Bot-Api-Secret-Token: $WS" -H 'content-type: application/json' --data '{}' "$BASE/webhook")
-    echo "带密钥的空 webhook 请求：HTTP $code"; [ "$code" = "200" ] || exit 1
+    wait_secret "$BASE" "$WS" || { echo "::error::新密钥一直没生效，webhook 没切"; exit 1; }
     echo "切换前："; webhook_status
     set_webhook "$BASE/webhook" "$WS"
     sleep 5; echo "切换后："; webhook_status ;;
@@ -102,9 +109,7 @@ case "$ACTION" in
     [ "$code" = "200" ] || { echo "::error::正式 Worker 还没恢复（额度可能还没重置），先不切回"; exit 1; }
     WS=$(openssl rand -hex 32); echo "::add-mask::$WS"
     printf '%s' "$WS" | $WR secret put WEBHOOK_SECRET --name cf-tgagnes
-    sleep 8
-    code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST -H "X-Telegram-Bot-Api-Secret-Token: $WS" -H 'content-type: application/json' --data '{}' "$BASE/webhook")
-    echo "带新密钥的空 webhook 请求：HTTP $code"; [ "$code" = "200" ] || { echo "::error::新密钥还没生效，webhook 没切"; exit 1; }
+    wait_secret "$BASE" "$WS" || { echo "::error::新密钥一直没生效，webhook 没切"; exit 1; }
     echo "切换前："; webhook_status
     set_webhook "$BASE/webhook" "$WS"
     sleep 5; echo "切换后："; webhook_status ;;
