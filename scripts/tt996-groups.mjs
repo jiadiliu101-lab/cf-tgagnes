@@ -32,6 +32,20 @@ if (mode === "list") {
     if (!cands.length) console.log("  候选：无");
     for (const [a, n] of cands.slice(0, 8)) console.log("  候选：" + a + "  备注 " + n);
   }
+  // 已授权的群：根地址数量；带了 GRANT_LINES 时逐群核对根地址是否和清单完全一致（不打印地址）
+  const want = new Map(String(process.env.GRANT_LINES || "").split(/\r?\n|;/).map((l) => l.trim().split(/\s+/)).filter((t) => t[0])
+    .map((t) => [t[0], t.slice(1).filter((x) => /^0x[0-9a-fA-F]{40}$/.test(x)).map((x) => x.toLowerCase())]));
+  console.log("\n已授权的群：");
+  for (const g of grants) {
+    const roots = (g.roots && g.roots.length ? g.roots : [g.root]).filter(Boolean).map((x) => String(x).toLowerCase());
+    let chk = "";
+    if (want.size) {
+      const w = want.get(String(g.chatId));
+      chk = !w ? "（清单里没有）" : (w.length === roots.length && w.every((x) => roots.includes(x)) ? "（和清单一致）" : "（和清单不一致：清单 " + w.length + " 个）");
+    }
+    console.log("  " + (g.title || "(无群名)") + "  ID " + g.chatId + "  根地址 " + roots.length + " 个" + (g.note ? "  备注 " + g.note : "") + chk);
+  }
+  for (const id of want.keys()) if (!grants.some((g) => String(g.chatId) === id)) console.log("  清单里的 " + id + " 没有授权");
   console.log("\n一级备注全表：");
   for (const [a, n] of first) console.log("  " + a + "  " + n);
 } else if (mode === "apply") {

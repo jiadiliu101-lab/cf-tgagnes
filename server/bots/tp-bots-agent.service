@@ -1,0 +1,16 @@
+[Unit]
+Description=TP 机器人部署 / 体检入口（HTTPS 8791，操作必须带 GitHub 签名）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=/opt/tp-bots/node/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node /opt/tp-bots/agent/agent.mjs
+Restart=always
+RestartSec=5
+MemoryMax=200M
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

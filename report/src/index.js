@@ -3,6 +3,7 @@
 // 整点 cron（北京 09:00–23:00）→ 同一个 Durable Object 给所有授权过的群发播报。
 import { DurableObject } from "cloudflare:workers";
 import { handleUpdate, broadcastAll } from "./bot.mjs";
+import { handleSrv, kvDump, kvLoad, srvGate } from "../../src/srv.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,6 +67,16 @@ export class ReportStore extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    // 搬到服务器用：数据导出 / 导入、Cloudflare 侧 cron 的服务器状态记录（见 src/srv.mjs）。不进消息队列。
+    if (url.pathname === "/kv/dump" || url.pathname === "/kv/load" || url.pathname.startsWith("/srv/gate/")) {
+      const body = await request.json().catch(() => ({}));
+      const j = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/kv/dump") return j(await kvDump(this.ctx.storage, body));
+      if (url.pathname === "/kv/load") return String(this.env.SRV_ALLOW_IMPORT || "") === "1" ? j(await kvLoad(this.ctx.storage, body)) : j({ error: "import disabled" }, 403);
+      if (url.pathname === "/srv/gate/get") return j({ value: (await this.ctx.storage.get("srv:gate")) || null });
+      await this.ctx.storage.put("srv:gate", body.value || {});
+      return j({ ok: true });
+    }
     let out = { ok: true };
     const run = url.pathname === "/cron"
       ? async () => { out = await broadcastAll(this.ctxObj(), Number(url.searchParams.get("from")) || 0); console.log("broadcast", JSON.stringify(out)); }
@@ -87,9 +98,21 @@ export default {
       if (!env.WEBHOOK_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) return new Response("forbidden", { status: 403 });
       return stub(env).fetch("https://report/update", { method: "POST", body: await request.text() });
     }
+    if (request.method === "POST" && (url.pathname === "/srv/export" || url.pathname === "/srv/import")) {
+      return handleSrv(request, env, { token: env.TG_BOT_TOKEN, store: stub(env) });
+    }
     return new Response("tp-report-bot ok");
   },
   async scheduled(event, env, ctx) {
+    // 搬到服务器后：服务器在线并接管时这里不播报（避免发两遍）；没设 SRV_HEALTH_URL 时照常。
+    const call = (p, b) => stub(env).fetch("https://report" + p, { method: "POST", body: JSON.stringify(b || {}) }).then((r) => r.json());
+    if (!(await srvGate(env, {
+      worker: "tp-report-bot",
+      bots: [{ token: "TG_BOT_TOKEN", secret: "WEBHOOK_SECRET", path: "/tg", allowed: ["message"] }],
+      gate: { get: () => call("/srv/gate/get").then((r) => r && r.value).catch(() => null), put: (value) => call("/srv/gate/put", { value }).catch(() => {}) },
+      notifyToken: "TG_BOT_TOKEN",
+      ownerId: env.OWNER_ID,
+    }))) return;
     ctx.waitUntil((async () => {
       let from = 0;
       for (let n = 0; n < 20 && from != null; n++) {
