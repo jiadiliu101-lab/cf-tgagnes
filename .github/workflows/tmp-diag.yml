@@ -16,49 +16,20 @@ jobs:
       QT: ${{ secrets.QA_TG_BOT_TOKEN }}
       MT: ${{ secrets.MEAL_TG_BOT_TOKEN }}
     steps:
-      - name: health
+      - name: pages functions + workers requests (last 4 days)
         run: |
-          for u in https://cf-tgagnes.jiadiliu101.workers.dev/health https://tp-report-bot.jiadiliu101.workers.dev/ https://tp-qa-bot.jiadiliu101.workers.dev/ https://tp-meal-bot.jiadiliu101.workers.dev/health https://18-140-17-186.sslip.io:8790/health https://18-140-17-186.sslip.io:8788/ ; do
-            echo "== $u"; curl -sS -m 20 -o /tmp/o -w "HTTP %{http_code} %{time_total}s\n" "$u" || true; head -c 300 /tmp/o 2>/dev/null; echo
-          done
-      - name: telegram webhooks of other bots (no token printed)
-        run: |
-          for n in RT QT MT; do
-            t="${!n}"; [ -z "$t" ] && { echo "$n missing"; continue; }
-            echo "== $n getMe"; curl -sS -m 15 "https://api.telegram.org/bot$t/getMe" | jq -c '{ok,u:.result.username,d:.description}'
-            echo "== $n webhook"; curl -sS -m 15 "https://api.telegram.org/bot$t/getWebhookInfo" | jq -c '.result|{url:(.url|sub("\\?.*";"")),pending:.pending_update_count,last_error_date:((.last_error_date//0)|todate),last_error_message}'
-          done
-      - name: dashboard data freshness
-        run: |
-          B=https://tp-dashboard-aeg.pages.dev
-          for p in /bot/today.json /all/bot/teams.json /api/refresh-status; do
-            echo "== $p"; curl -sS -m 30 -o /tmp/d -w "HTTP %{http_code} %{size_download}B\n" "$B$p" || true
-            jq -c 'if type=="object" then (to_entries|map(select(.key|test("generated|updated|time|At$|ts|date";"i")))|from_entries) else "array" end' /tmp/d 2>/dev/null | head -c 600; echo
-          done
-      - name: cloudflare analytics (workers + durable objects, last 72h)
-        run: |
-          S=$(date -u -d '-72 hours' +%Y-%m-%dT%H:%M:%SZ); E=$(date -u +%Y-%m-%dT%H:%M:%SZ); SD=$(date -u -d '-4 days' +%Y-%m-%d); ED=$(date -u +%Y-%m-%d)
-          gql() { jq -n --arg q "$1" --arg a "$ACC" --arg s "$S" --arg e "$E" --arg sd "$SD" --arg ed "$ED" '{query:$q,variables:{a:$a,s:$s,e:$e,sd:$sd,ed:$ed}}' > /tmp/q.json
+          S=$(date -u -d '-96 hours' +%Y-%m-%dT%H:%M:%SZ); E=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gql() { jq -n --arg q "$1" --arg a "$ACC" --arg s "$S" --arg e "$E" '{query:$q,variables:{a:$a,s:$s,e:$e}}' > /tmp/q.json
             curl -sS -m 60 -H "Authorization: Bearer $CF" -H 'content-type: application/json' --data @/tmp/q.json https://api.cloudflare.com/client/v4/graphql; }
-          echo "== workers by hour/status"
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e},orderBy:[datetimeHour_ASC]){sum{requests errors subrequests} dimensions{scriptName status datetimeHour}}}}}' > /tmp/w.json
+          echo "== pages functions by hour"
+          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){pagesFunctionsInvocationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e},orderBy:[datetimeHour_ASC]){sum{requests errors} dimensions{scriptName status datetimeHour}}}}}' > /tmp/p.json
+          jq -c '.errors' /tmp/p.json
+          jq -r '.data.viewer.accounts[0].pagesFunctionsInvocationsAdaptiveGroups[]? | [.dimensions.datetimeHour,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.errors]|@tsv' /tmp/p.json
+          echo "== pages functions per UTC day"
+          jq -r '[.data.viewer.accounts[0].pagesFunctionsInvocationsAdaptiveGroups[]?] | group_by(.dimensions.datetimeHour[0:10]) | .[] | [.[0].dimensions.datetimeHour[0:10], (map(.sum.requests)|add)]|@tsv' /tmp/p.json
+          echo "== workers per UTC day per script"
+          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests} dimensions{scriptName date}}}}}' > /tmp/w.json
           jq -c '.errors' /tmp/w.json
-          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]? | [.dimensions.datetimeHour,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.errors,.sum.subrequests]|@tsv' /tmp/w.json | grep -E "cf-tgagnes" || true
-          echo "== workers per day all scripts"
-          jq -r '[.data.viewer.accounts[0].workersInvocationsAdaptive[]?] | group_by(.dimensions.datetimeHour[0:10]) | .[] | [.[0].dimensions.datetimeHour[0:10], (map(.sum.requests)|add), (map(.sum.errors)|add)]|@tsv' /tmp/w.json
-          echo "== durable objects invocations by hour"
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){durableObjectsInvocationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e},orderBy:[datetimeHour_ASC]){sum{requests errors wallTime} dimensions{scriptName status datetimeHour}}}}}' > /tmp/do.json
-          jq -c '.errors' /tmp/do.json
-          jq -r '.data.viewer.accounts[0].durableObjectsInvocationsAdaptiveGroups[]? | [.dimensions.datetimeHour,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.errors,.sum.wallTime]|@tsv' /tmp/do.json || true
-          echo "== durable objects active time per day"
-          gql 'query($a:String!,$sd:Date!,$ed:Date!){viewer{accounts(filter:{accountTag:$a}){durableObjectsPeriodicGroups(limit:1000,filter:{date_geq:$sd,date_leq:$ed},orderBy:[date_ASC]){sum{activeTime cpuTime exceededCpuErrors exceededMemoryErrors fatalInternalErrors} dimensions{date namespaceId}}}}}' > /tmp/dp.json
-          jq -c '.errors' /tmp/dp.json
-          jq -r '.data.viewer.accounts[0].durableObjectsPeriodicGroups[]? | [.dimensions.date,.dimensions.namespaceId,.sum.activeTime,.sum.cpuTime,.sum.exceededCpuErrors,.sum.exceededMemoryErrors,.sum.fatalInternalErrors]|@tsv' /tmp/dp.json || true
-          echo "== DO namespaces"
-          curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/accounts/$ACC/workers/durable_objects/namespaces" | jq -r '.result[]? | [.id,.script,.class]|@tsv'
-      - name: deployments
-        run: |
-          npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -10
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]? | [.dimensions.date,.dimensions.scriptName,.sum.requests]|@tsv' /tmp/w.json | sort
+          echo "== pages projects"
+          curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/accounts/$ACC/pages/projects" | jq -r '.result[]? | [.name,.subdomain,(.latest_deployment.created_on//"")]|@tsv'
