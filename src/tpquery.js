@@ -826,6 +826,8 @@ async function rememberGroup(deps, chat, { left = false } = {}) {
 }
 
 async function notifyOwnerJoin(env, deps, chat, chatId, from, { granted = false } = {}) {
+  // 备用 Worker（wrangler.backup.toml）设 TPQ_QUIET_JOIN=1：授权没搬过来，不给主人逐群发「未授权群」私信。
+  if (String(env.TPQ_QUIET_JOIN || "") === "1") return false;
   const ok = await deps.store("/tpq/once", { key: "join:" + chatId, ttl: 3600000 }).catch(() => ({ ok: true }));
   if (!ok || !ok.ok) return false;
   const html =

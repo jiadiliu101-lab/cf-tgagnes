@@ -3,6 +3,7 @@
 #   deploy      部署备用 Worker（备用账户，wrangler.backup.toml），设好密钥，把 @TT996_bot 的 webhook 指过去
 #   status      只读：看 @TT996_bot 的 webhook 现在指向哪边、排队几条、最近的报错
 #   to-primary  旧账户恢复后切回正式 Worker cf-tgagnes：给它设一个新的 WEBHOOK_SECRET，再把 webhook 指回去
+#   auto        定时用：webhook 正指着备用、且正式 Worker 已恢复时才切回；否则什么都不做
 # 需要的 GitHub Secrets：TT996_BOT_TOKEN；deploy 另需 CLOUDFLARE_API_TOKEN_DASH、TP_NOTES_TOKEN；to-primary 另需 CLOUDFLARE_API_TOKEN。
 set -euo pipefail
 ACTION="${1:-status}"
@@ -40,7 +41,6 @@ wait_health() { # $1 = base url
   return 1
 }
 
-gen_secret() { local s; s=$(openssl rand -hex 32); echo "::add-mask::$s"; echo "$s"; }
 
 case "$ACTION" in
   status)
@@ -65,7 +65,7 @@ case "$ACTION" in
     fi
     echo "workers.dev 子域名：$sub"
     $WR deploy --config wrangler.backup.toml
-    WS=$(gen_secret)
+    WS=$(openssl rand -hex 32); echo "::add-mask::$WS"
     umask 077; f=$(mktemp)
     jq -n --arg a "$TT996_BOT_TOKEN" --arg b "$TP_NOTES_TOKEN" --arg c "$WS" \
       '{TELEGRAM_BOT_TOKEN:$a, TP_NOTES_TOKEN:$b, WEBHOOK_SECRET:$c}' > "$f"
@@ -78,6 +78,19 @@ case "$ACTION" in
     set_webhook "$BASE/webhook" "$WS"
     sleep 5; echo "切换后："; webhook_status ;;
 
+  auto)
+    need TT996_BOT_TOKEN; check_bot
+    host=$(tgapi getWebhookInfo | jq -r '.result.url // ""' | sed -E 's#^https://##; s#/.*##')
+    case "$host" in
+      cf-tgagnes-backup.*) ;;
+      *) echo "webhook 没指着备用（${host%%.*}），不用切"; exit 0 ;;
+    esac
+    need CLOUDFLARE_API_TOKEN
+    sub=$(curl -sS -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/accounts/$PRIMARY_ACCOUNT/workers/subdomain" | jq -r '.result.subdomain // ""')
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "https://cf-tgagnes.$sub.workers.dev/health" || true)
+    if [ -z "$sub" ] || [ "$code" != "200" ]; then echo "正式 Worker 还没恢复（HTTP $code），这次先不切"; exit 0; fi
+    exec bash "$0" to-primary ;;
+
   to-primary)
     need TT996_BOT_TOKEN CLOUDFLARE_API_TOKEN; check_bot
     export CLOUDFLARE_ACCOUNT_ID="$PRIMARY_ACCOUNT"
@@ -87,7 +100,7 @@ case "$ACTION" in
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$BASE/health" || true)
     echo "正式 Worker 健康检查：HTTP $code"
     [ "$code" = "200" ] || { echo "::error::正式 Worker 还没恢复（额度可能还没重置），先不切回"; exit 1; }
-    WS=$(gen_secret)
+    WS=$(openssl rand -hex 32); echo "::add-mask::$WS"
     printf '%s' "$WS" | $WR secret put WEBHOOK_SECRET --name cf-tgagnes
     sleep 8
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST -H "X-Telegram-Bot-Api-Secret-Token: $WS" -H 'content-type: application/json' --data '{}' "$BASE/webhook")

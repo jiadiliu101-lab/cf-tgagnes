@@ -2,14 +2,17 @@
 # 详见 scripts/tt996-backup.sh。不打印任何令牌或密钥的值；不往群里发消息。
 name: TT996 backup bot
 on:
+  # 旧账户额度北京 08:00（00:00 UTC）重置：之后每 15 分钟看一次，webhook 指着备用且正式已恢复才切回，其余时候什么都不做。
+  schedule:
+    - cron: "5,20,35,50 0-3 * * *"
   workflow_dispatch:
     inputs:
       action:
-        description: "status（只读查看）/ deploy（部署备用并切过去）/ to-primary（旧账户恢复后切回）"
+        description: "status（只读查看）/ deploy（部署备用并切过去）/ to-primary（旧账户恢复后切回）/ auto（恢复了才切回）"
         required: true
         default: status
         type: choice
-        options: [status, deploy, to-primary]
+        options: [status, deploy, to-primary, auto]
 concurrency:
   group: tt996-backup
   cancel-in-progress: false
@@ -25,12 +28,12 @@ jobs:
         with:
           node-version: 22
       - name: 查业绩测试
-        if: inputs.action == 'deploy'
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'deploy'
         run: node --test test/tpquery.test.mjs
-      - name: ${{ inputs.action }}
+      - name: ${{ inputs.action || 'auto' }}
         env:
           TT996_BOT_TOKEN: ${{ secrets.TT996_BOT_TOKEN }}
           CLOUDFLARE_API_TOKEN_DASH: ${{ secrets.CLOUDFLARE_API_TOKEN_DASH }}
           TP_NOTES_TOKEN: ${{ secrets.TP_NOTES_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bash scripts/tt996-backup.sh "${{ inputs.action }}"
+        run: bash scripts/tt996-backup.sh "${{ inputs.action || 'auto' }}"
