@@ -16,35 +16,21 @@ jobs:
       QT: ${{ secrets.QA_TG_BOT_TOKEN }}
       MT: ${{ secrets.MEAL_TG_BOT_TOKEN }}
     steps:
-      - name: round 3 - who flooded the dashboard api (read-only)
+      - name: round 4 - where the 12-13 Beijing burst came from (read-only)
         run: |
-          S=2026-12-17T20:00:00Z; E=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          S=2026-12-18T03:50:00Z; E=2026-12-18T05:30:00Z
           gql() { jq -n --arg q "$1" --arg a "$ACC" --arg s "$S" --arg e "$E" '{query:$q,variables:{a:$a,s:$s,e:$e}}' > /tmp/q.json
             curl -sS -m 60 -H "Authorization: Bearer $CF" -H 'content-type: application/json' --data @/tmp/q.json https://api.cloudflare.com/client/v4/graphql; }
-          echo "== dimension fields"
-          for T in AccountPagesFunctionsInvocationsAdaptiveGroupsDimensions AccountWorkersInvocationsAdaptiveDimensions AccountKvOperationsAdaptiveGroupsDimensions; do
-            echo "-- $T"; gql "{__type(name:\"$T\"){fields{name}}}" | jq -r '[.data.__type.fields[]?.name]|join(" ")'; done
-          echo "== pages functions 5-min 03:30-08:00Z"
-          S=2026-12-18T03:30:00Z
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){pagesFunctionsInvocationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e},orderBy:[datetimeFiveMinutes_ASC]){sum{requests errors subrequests} dimensions{scriptName status datetimeFiveMinutes}}}}}' > /tmp/p5.json
-          jq -c '.errors' /tmp/p5.json
-          jq -r '.data.viewer.accounts[0].pagesFunctionsInvocationsAdaptiveGroups[]? | [.dimensions.datetimeFiveMinutes,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.subrequests]|@tsv' /tmp/p5.json
-          echo "== workers by hour per script today"
-          S=2026-12-17T20:00:00Z
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests subrequests errors} dimensions{scriptName datetimeHour status}}}}}' > /tmp/wh.json
-          jq -c '.errors' /tmp/wh.json
-          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]? | [.dimensions.datetimeHour,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.subrequests]|@tsv' /tmp/wh.json | sort
-          echo "== kv ops by hour today"
-          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){kvOperationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests} dimensions{namespaceId actionType datetimeHour}}}}}' > /tmp/kv.json
+          echo "== workers 5-min by script, colo, event, http status"
+          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){workersInvocationsAdaptive(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests subrequests} dimensions{scriptName datetimeFiveMinutes coloCode eventType httpResponseStatus}}}}}' > /tmp/w.json
+          jq -c '.errors' /tmp/w.json
+          jq -r '.data.viewer.accounts[0].workersInvocationsAdaptive[]? | [.dimensions.datetimeFiveMinutes,.dimensions.scriptName,.dimensions.coloCode,.dimensions.eventType,.dimensions.httpResponseStatus,.sum.requests,.sum.subrequests]|@tsv' /tmp/w.json | sort
+          echo "== kv 5-min"
+          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){kvOperationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests} dimensions{actionType datetimeFiveMinutes responseStatusCode result}}}}}' > /tmp/kv.json
           jq -c '.errors' /tmp/kv.json
-          jq -r '.data.viewer.accounts[0].kvOperationsAdaptiveGroups[]? | [.dimensions.datetimeHour,.dimensions.namespaceId,.dimensions.actionType,.sum.requests]|@tsv' /tmp/kv.json | sort
-          echo "== kv namespaces"
-          curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces?per_page=100" | jq -r '.result[]? | [.id,.title]|@tsv'
-          for P in tp-dashboard wxlh-quant; do
-            echo "== $P deployments"
-            curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/accounts/$ACC/pages/projects/$P/deployments?per_page=25" | jq -r '.result[]? | [.created_on,.environment,(.deployment_trigger.metadata.branch//""),(.deployment_trigger.type//""),.url,((.deployment_trigger.metadata.commit_message//"")|gsub("\\s+";" ")|.[0:70])]|@tsv'
-            echo "== $P domains"
-            curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/accounts/$ACC/pages/projects/$P/domains" | jq -r '.result[]? | [.name,.status]|@tsv'
-          done
-          echo "== zones"
-          curl -sS -m 30 -H "Authorization: Bearer $CF" "https://api.cloudflare.com/client/v4/zones?per_page=50" | jq -r '.result[]? | [.id,.name,.plan.name]|@tsv'
+          jq -r '.data.viewer.accounts[0].kvOperationsAdaptiveGroups[]? | [.dimensions.datetimeFiveMinutes,.dimensions.actionType,.dimensions.responseStatusCode,.dimensions.result,.sum.requests]|@tsv' /tmp/kv.json | sort
+          echo "== pages 1-min 04:50-05:20"
+          S=2026-12-18T04:50:00Z; E=2026-12-18T05:20:00Z
+          gql 'query($a:String!,$s:Time!,$e:Time!){viewer{accounts(filter:{accountTag:$a}){pagesFunctionsInvocationsAdaptiveGroups(limit:5000,filter:{datetime_geq:$s,datetime_leq:$e}){sum{requests subrequests} quantiles{cpuTimeP50 cpuTimeP99} dimensions{scriptName status datetimeMinute}}}}}' > /tmp/p.json
+          jq -c '.errors' /tmp/p.json
+          jq -r '.data.viewer.accounts[0].pagesFunctionsInvocationsAdaptiveGroups[]? | [.dimensions.datetimeMinute,.dimensions.scriptName,.dimensions.status,.sum.requests,.sum.subrequests,.quantiles.cpuTimeP50,.quantiles.cpuTimeP99]|@tsv' /tmp/p.json | sort
