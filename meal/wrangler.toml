@@ -15,8 +15,14 @@ MEAL_ENV = "production"
 OWNER_ID = "6911005579"
 # 看板数据超过多少分钟没更新就转只读（备注、升档、报销暂停，查询照常）。看板夜里 30 分钟刷新一次。
 MEAL_MAX_STALE_MIN = "1440"
+# 临时轮询（src/poll.mjs）：旧账户额度用完、webhook 进不来时，到这个时间（UTC，北京 12-19 08:05）之前每分钟自己取消息，之后把 webhook 设回原样
+POLL_UNTIL = "2026-12-19T00:05:00Z"
+WEBHOOK_URL = "https://tp-meal-bot.jiadiliu101.workers.dev/tg"
 # 数据源异常 / 自动备份失败时提醒到哪个群（可选，填群 ID；不填只写日志）。
 # ALERT_CHAT_ID = ""
+
+[triggers]
+crons = ["* * * * *"]
 
 [[durable_objects.bindings]]
 name = "MEAL"

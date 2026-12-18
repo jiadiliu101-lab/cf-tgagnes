@@ -1,5 +1,6 @@
 // tp-meal-bot：餐补客服机器人（和主机器人 cf-tgagnes 完全独立）。
 // Telegram webhook → Worker 校验密钥 → 唯一的 Durable Object（MealStore）逐条处理，标记/报销不会并发冲突。
+import { pollTick } from "./poll.mjs";
 import { DurableObject } from "cloudflare:workers";
 import { handleUpdate } from "./bot.mjs";
 import { retierAdmin } from "./retier.mjs";
@@ -210,5 +211,14 @@ export default {
     }
     if (url.pathname === "/health") return stub().fetch("https://meal/health");
     return new Response("tp-meal-bot ok");
+  },
+  // 临时轮询（见 src/poll.mjs）：只在配置了 POLL_UNTIL 时工作。
+  async scheduled(event, env, ctx) {
+    const stub = env.MEAL.get(env.MEAL.idFromName("main"));
+    const api = (method, body) => fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/${method}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}),
+    }).then((r) => r.json()).catch((e) => ({ ok: false, description: errText(e) }));
+    const deliver = async (u) => { const r = await stub.fetch("https://meal/update", { method: "POST", body: JSON.stringify(u) }); await r.text(); };
+    ctx.waitUntil(pollTick({ env, api, deliver }).catch((e) => console.log("meal poll error", errText(e))));
   },
 };

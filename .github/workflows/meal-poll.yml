@@ -1,0 +1,73 @@
+# 餐补机器人临时轮询（2026-12-18 加，见 meal/src/poll.mjs）：旧账户额度用完、webhook 进不来时用。
+# status：只读，看 webhook 指向、排队条数、最近报错，以及旧账户已用的定时触发器个数（免费账户最多 5 个）。
+# deploy：只部署代码（带每分钟定时任务），不改密钥、不动账本、不往群里发任何消息；部署后看一眼 webhook 和排队条数。
+# 只能手动运行；deploy 要填 confirm「上线」，且只有仓库主人能运行。
+name: Meal bot temporary polling
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [status, deploy]
+        default: status
+      confirm:
+        description: "deploy 时填「上线」"
+        required: false
+concurrency:
+  group: deploy-meal
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production-meal
+    defaults:
+      run:
+        working-directory: meal
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
+      MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 状态
+        run: |
+          W=$(curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getWebhookInfo")
+          echo "$W" | jq -r '.result | "webhook：" + ((.url // "") | if . == "" then "（没有，正在轮询或未设）" else sub("^https://"; "") | split("/")[0] end) +
+            "\n排队未处理：" + ((.pending_update_count // 0) | tostring) +
+            "\n最近报错：" + ((.last_error_message // "无") | .[0:120]) +
+            (if .last_error_date then "（" + ((.last_error_date + 8*3600) | strftime("%m-%d %H:%M")) + " 北京）" else "" end)'
+          API=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers
+          n=0
+          for s in $(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/scripts" | jq -r '.result[].id'); do
+            c=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/scripts/$s/schedules" | jq -r '[.result.schedules[]?.cron] | join(", ")')
+            k=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/scripts/$s/schedules" | jq -r '[.result.schedules[]?] | length')
+            n=$((n + k)); [ "$k" = "0" ] || echo "定时触发器 $s：$c"
+          done
+          echo "旧账户定时触发器合计：$n（免费账户上限 5）"
+      - name: 测试和配置检查
+        if: inputs.action == 'deploy'
+        run: |
+          node --test test/*.test.mjs
+          node scripts/check-config.mjs
+      - name: 部署（只换代码，带每分钟轮询）
+        if: inputs.action == 'deploy'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::只能从 main 部署"; exit 1; }
+          [ "$CONFIRM" = "上线" ] || { echo "::error::confirm 要填「上线」"; exit 1; }
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能部署"; exit 1; }
+          npx --yes wrangler@4 deploy --var "CODE_VERSION:${GITHUB_SHA}"
+      - name: 部署后看 webhook 和排队（等 3 分钟）
+        if: inputs.action == 'deploy'
+        run: |
+          for i in 1 2 3; do
+            sleep 60
+            curl -sf "https://api.telegram.org/bot${MEAL_TOKEN}/getWebhookInfo" | jq -c '.result | {webhook: ((.url // "") != ""), pending: .pending_update_count}'
+          done
