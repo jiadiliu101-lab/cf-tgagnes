@@ -1418,7 +1418,7 @@ async function handleHostUpdate(update, env) {
       return;
     }
     const tpr = tpRoute(msg, env, text) || { kind: "nl" };
-    await handleTp(env, msg, text, tpr);
+    await handleTp(env, msg, text, tpr, { store: (p, b) => storeCall(env, p, b) });
   } catch (err) {
     safeLog("host handler error");
     await tgHost(env, "sendMessage", { chat_id: chatId, text: "刚才出错了，请稍后再试。" }).catch(() => {});
