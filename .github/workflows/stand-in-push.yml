@@ -1,0 +1,28 @@
+# 旧账户额度用完的夜里，代发北京 00:00 的日报和结算推送（@Chat_061bot 私聊主人，内容和原来一样）。说明见 scripts/stand-in-push.mjs。
+name: Stand-in midnight push
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "check = 只读核对；run = 等到北京 00:03 起代发"
+        type: choice
+        options: [check, run]
+        default: check
+concurrency:
+  group: stand-in-push-${{ inputs.action }}
+  cancel-in-progress: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ${{ inputs.action }}
+        env:
+          HOST_TG_BOT_TOKEN: ${{ secrets.HOST_TG_BOT_TOKEN }}
+          TP_NOTES_TOKEN: ${{ secrets.TP_NOTES_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/stand-in-push.mjs "${{ inputs.action }}"
