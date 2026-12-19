@@ -124,3 +124,13 @@ test("injection-style notes are hidden from the model", () => {
   assert.ok(!isSuspiciousNote("张三 一级 杭州社区"));
   assert.ok(!isSuspiciousNote("王总，北京，2026-12-18 到账 1000U"));
 });
+
+test("verifyStep（服务绑定入口用）：对返回时间步，错 / 没配密钥返回 null", async () => {
+  const { verifyStep } = await import("../src/totp.js");
+  const now = 1_800_000_000_000, st = Math.floor(now / 30000);
+  const code = await totpAt(SECRET, st);
+  assert.equal(await verifyStep({ TOTP_SECRET: SECRET }, code, now), st);
+  assert.equal(await verifyStep({ TOTP_SECRET: SECRET }, "000000", now), null);
+  assert.equal(await verifyStep({}, code, now), null);
+  assert.equal(await verifyStep({ TOTP_SECRET: SECRET }, "12ab", now), null);
+});

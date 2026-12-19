@@ -50,3 +50,9 @@ export async function totpVerify(secret, code, nowMs = Date.now(), window = 1) {
   }
   return hit;
 }
+
+/** 服务绑定入口 TotpVerifier 用：只核对，不记状态。没配 TOTP_SECRET 一律返回 null（不通过）。防重放 / 锁定由调用方自己做。 */
+export async function verifyStep(env, code, nowMs = Date.now()) {
+  if (!env || !env.TOTP_SECRET) return null;
+  return totpVerify(env.TOTP_SECRET, code, nowMs);
+}
