@@ -13,7 +13,7 @@
 
 ## 备份（只读）
 
-- 每天北京时间 04:20：Actions「Backup tp-meal-bot」导出整本账本，校验后作为文件发到 Telegram 备份群（默认客服群 -1005679561445，可用仓库变量 `MEAL_BACKUP_CHAT_ID` 换成单独的备份群）。说明里有条数、档数合计、报销笔数和金额、文件 SHA-256。
+- 每天北京时间 04:20：Actions「Backup tp-meal-bot」导出整本账本，校验后作为文件发到 Telegram 备份群（默认客服群，可用仓库变量 `MEAL_BACKUP_CHAT_ID` 换成单独的备份群）。说明里有条数、档数合计、报销笔数和金额、文件 SHA-256。
 - 每次上线、每次调档执行前都会先做一次同样的备份，备份失败就不继续。
 - 群里 `/beifen` 显示当前账本条数、金额和校验值。
 - 本机核对一份备份文件：`cd meal && node scripts/verify-backup.mjs 文件.json`（只打印条数、金额、SHA-256）。

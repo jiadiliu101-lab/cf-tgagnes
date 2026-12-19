@@ -78,10 +78,10 @@ Telegram 机器人互相看不到对方的消息，所以由 Worker 担任编排
 
 ## 部署与停用
 
-代码在 `/workspace/cf-tgagnes/`。Cloudflare 账号 ID：`7561b56d30e5676bcb41c4ac059bcd55`，地址：`https://cf-tgagnes.jiadiliu101.workers.dev`。
+代码在 `/workspace/cf-tgagnes/`。Cloudflare 账号 ID：见 Cloudflare 后台（不写进公开仓库），地址：`https://cf-tgagnes.jiadiliu101.workers.dev`。
 
 ```bash
-export CLOUDFLARE_ACCOUNT_ID=7561b56d30e5676bcb41c4ac059bcd55
+export CLOUDFLARE_ACCOUNT_ID=<你的账号ID>
 bash /workspace/cf-tgagnes/deploy.sh
 ```
 
