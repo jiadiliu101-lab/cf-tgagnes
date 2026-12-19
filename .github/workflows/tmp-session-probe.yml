@@ -1,0 +1,12 @@
+name: tmp session probe
+on:
+  push:
+    branches: [tmp/session-probe]
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          B=https://tp-dashboard-aeg.pages.dev
+          H='-H Sec-Fetch-Site:same-origin'
+          echo "RESULT $(curl -s -o /tmp/o -w '%{http_code}' $H -H "Referer: $B/" -H "Origin: $B" $B/api/session) $(head -c 100 /tmp/o)"
