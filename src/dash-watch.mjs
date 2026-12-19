@@ -2,7 +2,9 @@
 // 每 10 分钟随 cron 读看板 /api/refresh-status（刷新任务每轮结束写的心跳），由 @Chat_061bot 私聊主人：
 //   · 连续 2 次刷新失败；或
 //   · 太久没有成功刷新（刷新根本没跑起来，比如 GitHub / Cloudflare 出问题）：超过「2 个刷新间隔 + 15 分钟」；或
-//   · 心跳接口连续 2 次读不到（看板网站打不开）。
+//   · 心跳接口连续 2 次读不到（看板网站打不开）；或
+//   · 刷新在正常跑，但链上数据没有前进（2026-12-19 起：心跳带 dataCutAt = 新合约数据截止的区块时间，
+//     落后超过「2 个刷新间隔 + 30 分钟」就提醒；起因：免费节点返回过期区块号，新合约数据停了 2.5 小时没人发现）。
 // 每次故障只提醒一次；恢复后再发一条「已恢复」。
 // 另外（2026-12-11 用户要求「预防再撞上限」）：心跳里的 limitWarn（部署前量到文件数 / 单个文件接近 Cloudflare Pages 限额）
 // 不为空就私聊主人一次；同一批文件不重复提醒，提示消失后再出现才再提醒。
@@ -19,6 +21,8 @@ export function intervalMin(sec) {
   return 10;
 }
 export const staleLimitMin = lastOkSec => 2 * intervalMin(lastOkSec) + 15;
+/** 数据截止时间落后多久才算「没前进」：比「太久没成功」再宽 15 分钟（刷新要跑几分钟，数据截止在每轮开始时读到的区块）。 */
+export const dataLagLimitMin = lastOkSec => staleLimitMin(lastOkSec) + 15;
 
 /** 判断当前是否故障。st = 心跳（可能 null = 读不到）。返回 {bad, reason} */
 export function judge(st, nowSec, readFails) {
@@ -27,6 +31,10 @@ export function judge(st, nowSec, readFails) {
   if ((st.failStreak || 0) >= 2) return { bad: true, reason: `看板刷新连续失败 ${st.failStreak} 次` };
   const mins = Math.floor((nowSec - st.lastOkAt) / 60);
   if (mins > staleLimitMin(st.lastOkAt)) return { bad: true, reason: `看板已经 ${mins} 分钟没有成功刷新（刷新可能没跑起来）` };
+  if (st.dataCutAt) {
+    const lag = Math.floor((nowSec - st.dataCutAt) / 60);
+    if (lag > dataLagLimitMin(st.lastOkAt)) return { bad: true, reason: `看板刷新在跑，但新合约链上数据已经 ${lag} 分钟没有前进（停在北京 ${bjTime(st.dataCutAt)}），可能是节点区块号过期` };
+  }
   return { bad: false };
 }
 
