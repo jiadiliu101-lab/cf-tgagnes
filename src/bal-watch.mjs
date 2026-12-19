@@ -1,6 +1,6 @@
-// 地址余额监控（BSC）：USDT 或 BNB 低于门槛时，由 @Chat_061bot 私聊提醒主人。
-// 每 2 分钟查一次（BotStore 的独立闹钟，不和日报 / 求购 / 看板监控挤在同一次 cron 里）；10 分钟 cron 只负责确认闹钟还在。
-// 每项只提醒一次，充回门槛以上后，下次再低于才再提醒。
+// 地址余额监控（BSC）：只看 USDT，低于门槛时由 @Chat_061bot 私聊提醒主人（2026-12-20 用户确认 BNB 不足没关系，BNB 只在提醒里显示、不触发提醒）。
+// 每 2 分钟查一次：cron（*/2）直接触发检查，BotStore 闹钟作备份（闹钟链断了也不用等 10 分钟 cron 重新排）。
+// 只提醒一次，充回门槛以上后，下次再低于才再提醒。
 // 连续 FAIL_ALERT_AFTER 次读不到链上余额时私聊提醒一次（避免「没提醒」被当成「余额够」），读到后自动恢复。
 
 export const USDT_BSC = "0x55d398326f99059fF775485246999027B3197955"; // 18 位小数
@@ -8,7 +8,7 @@ export const STATE_KEY = "balwatch:state";
 export const EVERY_MS = 2 * 60 * 1000;
 export const FAIL_ALERT_AFTER = 5;
 export const WATCHES = [
-  { addr: "0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873", usdtMin: 200, bnbMin: 0.005 },
+  { addr: "0x0100Fd03B9adF535F04a8fE95A8fFd4bE8584873", usdtMin: 200 },
 ];
 const RPCS = ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://bsc-dataseed1.defibit.io"];
 
@@ -46,12 +46,18 @@ const fmt = (n, d) => Number(n).toLocaleString("en-US", { maximumFractionDigits:
 const short = a => a.slice(0, 6) + "…" + a.slice(-4);
 export const bjTime = ms => new Date(ms + 8 * 3600 * 1000).toISOString().slice(5, 16).replace("T", " ");
 
+// */2 cron 里非整 10 分钟的那几次只查余额，其余任务（日报 / 结算 / 求购 / 看板 / 入金）仍只在整 10 分钟跑。
+export function isBalOnlyCron(event) {
+  if (String(event?.cron || "") !== "*/2 * * * *") return false;
+  const d = new Date(Number(event?.scheduledTime || Date.now()));
+  return d.getUTCMinutes() % 10 !== 0;
+}
+
 export function renderAlert(w, bal, low, now) {
   const lines = ["⚠️ 地址余额不足（BSC）", w.addr];
   if (low.usdt) lines.push(`USDT：${fmt(bal.usdt, 2)}（低于 ${w.usdtMin}）`);
   else lines.push(`USDT：${fmt(bal.usdt, 2)}`);
-  if (low.bnb) lines.push(`BNB：${fmt(bal.bnb, 6)}（低于 ${w.bnbMin}）`);
-  else lines.push(`BNB：${fmt(bal.bnb, 6)}`);
+  lines.push(`BNB：${fmt(bal.bnb, 6)}`);
   if (now) lines.push(`查到时间：北京 ${bjTime(now)}`);
   return lines.join("\n");
 }
@@ -95,8 +101,8 @@ export async function runBalWatch(deps) {
       continue;
     }
     next.fails = 0; next.failAlerted = false;
-    const low = { usdt: bal.usdt < w.usdtMin, bnb: bal.bnb < w.bnbMin };
-    const fresh = (low.usdt && !prev.usdt) || (low.bnb && !prev.bnb);
+    const low = { usdt: bal.usdt < w.usdtMin, bnb: false };
+    const fresh = low.usdt && !prev.usdt;
     if (fresh) {
       const r = await deps.send(renderAlert(w, bal, low, now)).catch(e => ({ ok: false, description: String(e && e.message || e).slice(0, 80) }));
       if (!r?.ok) {
@@ -107,7 +113,7 @@ export async function runBalWatch(deps) {
       }
       out.push({ addr: short(w.addr), sent: true, ...bal });
     } else {
-      out.push({ addr: short(w.addr), skipped: low.usdt || low.bnb ? "already-alerted" : "ok", ...bal });
+      out.push({ addr: short(w.addr), skipped: low.usdt ? "already-alerted" : "ok", ...bal });
     }
     next.usdt = low.usdt; next.bnb = low.bnb;
     if (JSON.stringify(next) !== JSON.stringify(prev)) { state[k] = next; changed = true; }
