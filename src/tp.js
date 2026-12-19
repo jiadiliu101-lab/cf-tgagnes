@@ -303,6 +303,7 @@ export const TP_TOOLS = [
   { name: "get_address", description: "查询一个地址：备注、上级、直推/伞下人数、个人/伞下业绩、个人/伞下提现、TP到账、按日明细、直推列表(前50)。", parameters: { type: "OBJECT", properties: { address: { type: "STRING", description: "0x 开头 42 位地址" } }, required: ["address"] } },
   { name: "get_top", description: "排行榜(前30)。metric: team_usdt 伞下业绩 | personal_usdt 个人业绩 | team_count 伞下人数 | direct_count 直推人数。", parameters: { type: "OBJECT", properties: { metric: { type: "STRING", enum: ["team_usdt", "personal_usdt", "team_count", "direct_count"] } }, required: ["metric"] } },
   { name: "get_recent_tx", description: "最近 50 条链上记录（认购/入金/注册/TP到账/提现）。", parameters: { type: "OBJECT", properties: {} } },
+  { name: "get_contract_balances", description: "旧合约里还留着多少币（逐合约 USDT / 旧TP / 旧TPES / BNB + 合计 + 能不能提出来）和新合约收款口余额，每次看板刷新时读链上。问「旧合约还有多少币 / 留存 / 基金会收款口余额」时用。", parameters: { type: "OBJECT", properties: {} } },
   { name: "search_notes", description: "按备注文字或地址片段搜索已有备注，返回地址和备注。query 为空则返回全部（最多100条）。", parameters: { type: "OBJECT", properties: { query: { type: "STRING" } } } },
   {
     name: "set_address_notes",
@@ -390,6 +391,10 @@ export async function execTool(env, name, args, ctx) {
       if (!key) return { error: "metric 无效" };
       const notes = await getNotes(env).catch(() => ({}));
       return trim({ dataCutTime: j.dataCutTime, metric: args.metric, rows: j[key].map((r) => ({ ...r, note: notes[r.address]?.note || "" })) });
+    }
+    case "get_contract_balances": {
+      const j = await dget(env, "/bot/contract-balances.json");
+      return j.notFound ? { error: "合约余额数据还没生成或读取失败，稍后再试" } : trim(j);
     }
     case "get_recent_tx":
       return trim(await dget(env, "/bot/recent.json"));

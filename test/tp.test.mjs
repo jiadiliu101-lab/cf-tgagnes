@@ -307,6 +307,21 @@ test("dashboard HTML fallback (Pages 200 index.html) treated as not found", asyn
   assert.match(s.error, /尚未定格/);
 });
 
+test("get_contract_balances reads /bot/contract-balances.json; missing file -> error", async () => {
+  mkMock({ gemini: textGemini("x") });
+  const orig = globalThis.fetch;
+  try {
+    const body = { time: 1, block: 2, groups: [{ key: "old", name: "旧合约留存", total: [3238.81] }] };
+    globalThis.fetch = async (u, o) => String(u).includes("/bot/contract-balances.json") ? new Response(JSON.stringify(body), { status: 200 }) : orig(u, o);
+    const r = await execTool(ENV, "get_contract_balances", {});
+    assert.equal(r.groups[0].total[0], 3238.81);
+    globalThis.fetch = async (u, o) => String(u).includes("/bot/contract-balances.json") ? new Response("<!doctype html><html></html>", { status: 200 }) : orig(u, o);
+    const m = await execTool(ENV, "get_contract_balances", {});
+    assert.match(m.error, /还没生成/);
+  } finally { globalThis.fetch = orig; }
+  assert.ok(TP_TOOLS.some((t) => t.name === "get_contract_balances"));
+});
+
 test("plain() strips markdown", () => {
   assert.equal(plain("**总业绩** 39,430\n* 认购 `18,430`\n## 标题"), "总业绩 39,430\n- 认购 18,430\n标题");
 });
