@@ -1,6 +1,7 @@
 // Worker 入口（wrangler main）：原样导出 index.js 的全部内容，再加一个只能经 Cloudflare 服务绑定调用的只读入口。
 // 单独放一个文件，是因为 cloudflare:workers 在 Node 测试里不能 import（测试直接 import index.js）。
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { verifyStep } from "./totp.js";
 export * from "./index.js";
 export { default } from "./index.js";
 
@@ -22,5 +23,15 @@ export class NotesReader extends WorkerEntrypoint {
       if (n) out[k.toLowerCase()] = n.slice(0, 40);
     }
     return out;
+  }
+}
+
+/**
+ * 无限量化 wxlh-api 核对谷歌验证器 6 位码用：返回匹配的时间步（数字）或 null。外网访问不到（只有绑定了这个入口的 Worker 能调）。
+ * 密钥 TOTP_SECRET 留在本 Worker，不外传；防重放和输错锁定由调用方记录。
+ */
+export class TotpVerifier extends WorkerEntrypoint {
+  async step(code) {
+    return verifyStep(this.env, String(code || "").slice(0, 16));
   }
 }
