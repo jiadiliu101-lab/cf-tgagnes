@@ -3,7 +3,7 @@
 代码：`src/tp.js`；接入点：`src/index.js` 的 `handleHostUpdate` 开头 7 行。其余机器人行为不变。
 
 ## 路由规则（什么消息会进 TP 逻辑）
-只有同时满足：私聊、chat.id == from.id == `ALLOWED_CHAT_ID`(6911005579)。群聊、别人、其他机器人的消息一律不进 TP。
+只有同时满足：私聊、chat.id == from.id == `ALLOWED_CHAT_ID`（值在 wrangler.toml vars，不在此重复）。群聊、别人、其他机器人的消息一律不进 TP。
 满足后，按下面的顺序判断（命中即处理，不再走原逻辑）：
 1. 命令 `/tp`、`/tp_addr 0x…`、`/tp_ask 问题`、`/tp_help`（可带 @Chat_061bot）。
 2. 消息文本里含 42 位 `0x…` 地址：写备注（“给 0x… 备注 张三”、“0x… 是李四的号”，多行批量）或查询（只发地址 / “0x… 业绩多少”）。

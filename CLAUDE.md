@@ -20,7 +20,7 @@ Telegram 机器人 Worker（TP 看板日报 / 结算推送等）。用户说中�
 - 推一个临时分支，带 `scripts/render-report.mjs` 和只在该分支 push 时触发的 workflow，从 Actions 日志取文本。代理删不掉分支，用完请用户在 GitHub 删（`tmp/render-report-1203` 还没删）。
 
 ## 后端
-- relay 在 AWS Lightsail `agnes-relay-2gb`（新加坡 18.140.17.186，端口 8788）；服务器上的 `deploy.sh` 只在改密钥 / 重设 webhook 时用。
+- relay 在 AWS Lightsail `agnes-relay-2gb`（新加坡，地址/端口见服务器记录，不写进公开仓库）；服务器上的 `deploy.sh` 只在改密钥 / 重设 webhook 时用。
 
 ## 安全
 - 不要让用户把密钥贴到聊天里；Claude 不替用户输入密码 / Token。
