@@ -48,4 +48,9 @@ test('*/10 cron：日报/结算只在 16:00/16:10/16:20 UTC', () => {
   assert.equal(isDailyReportCron({ cron: '3 16 * * *' }), true);
   assert.equal(isSettleCron({ cron: '3 16 * * *' }), true);
   assert.equal(isDailyReportCron({ cron: '5 * * * *' }), false);
+  const at2 = (h, m) => ({ cron: '*/2 * * * *', scheduledTime: Date.UTC(2026, 11, 4, h, m) });
+  for (const [h, m, want] of [[16, 0, true], [16, 2, false], [16, 10, true], [16, 20, true], [8, 0, false]]) {
+    assert.equal(isDailyReportCron(at2(h, m)), want, `*/2 ${h}:${m}`);
+    assert.equal(isSettleCron(at2(h, m)), want, `*/2 ${h}:${m}`);
+  }
 });
