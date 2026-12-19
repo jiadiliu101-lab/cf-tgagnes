@@ -57,3 +57,28 @@ test("接近部署限额：同一批文件只提醒一次，消失后再出现�
   assert.equal(sent.length, 2);
   assert.equal(limitKey("a 1M；b 2M"), "a,b");
 });
+
+test("刷新在跑但链上数据没前进：落后超过「2 个间隔 + 30 分钟」才提醒", async () => {
+  const day = T("2026-12-19T14:00:00+08:00");
+  // 白天：35 + 15 = 50 分钟
+  assert.equal(judge({ lastOkAt: day, failStreak: 0, dataCutAt: day - 20 * 60 }, day + 300, 0).bad, false);
+  assert.equal(judge({ lastOkAt: day, failStreak: 0, dataCutAt: day + 300 - 49 * 60 }, day + 300, 0).bad, false);
+  const j = judge({ lastOkAt: day, failStreak: 0, dataCutAt: day + 300 - 160 * 60 }, day + 300, 0);
+  assert.equal(j.bad, true);
+  assert.match(j.reason, /160 分钟没有前进[\s\S]*停在北京 12-19 11:25[\s\S]*节点区块号过期/);
+  // 老心跳没有 dataCutAt：不判
+  assert.equal(judge({ lastOkAt: day, failStreak: 0 }, day + 300, 0).bad, false);
+  // 夜里每小时一次：60*2+15+15 = 150 分钟
+  const night = T("2026-12-19T05:00:00+08:00");
+  assert.equal(judge({ lastOkAt: night, dataCutAt: night - 120 * 60 }, night + 600, 0).bad, false);
+  assert.equal(judge({ lastOkAt: night, dataCutAt: night + 600 - 200 * 60 }, night + 600, 0).bad, true);
+  // 完整流程：只提醒一次，数据前进后发「已恢复」
+  const lock = mem(), sent = [];
+  let st = { lastOkAt: day, failStreak: 0, dataCutAt: day - 170 * 60 };
+  const deps = now => ({ lock, now, readStatus: async () => st, send: async t => { sent.push(t); return { ok: true }; } });
+  assert.equal((await runDashWatch(deps(day + 60))).sent, "alert");
+  assert.equal((await runDashWatch(deps(day + 700))).sent, null);
+  st = { lastOkAt: day + 900, failStreak: 0, dataCutAt: day + 800 };
+  assert.equal((await runDashWatch(deps(day + 1000))).sent, "recovered");
+  assert.equal(sent.length, 2);
+});
