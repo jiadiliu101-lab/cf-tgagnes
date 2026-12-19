@@ -4,6 +4,7 @@
 // 连续追问：对机器人的回复点「回复」，会把那条回复带上（不另存聊天记录）。
 import { answerDashQuestion } from "./dash-qa.js";
 import { geminiGenerate } from "./gemini.js";
+import { parseOwnerQuery, fetchOwnerQuery } from "./owner-queries.mjs";
 
 export const HELP =
   "你的私人助手（只回你的私聊）。任何问题都可以直接问，我用中文回答。\n\n" +
@@ -17,6 +18,7 @@ export const HELP =
   "能答：总业绩、认购、购买股东、新注册、已领 U（直推奖励 / 推荐奖励领取 / 求购市场）、已领 TP（认购领取 / 赠送领取 / 求购市场）、求购挂单 / 卖出 TP / 撤单、未成交求购单、转入基金会、待领取。\n" +
   "分新合约 / 旧合约 / 新旧合计（没说就是合计）；时间按北京时间，没说时间给「今日 + 累计」。\n" +
   "数字取自 TP 看板（全部页数据），Gemini 只负责理解问题。\n" +
+  "只读查询命令（只回你的私聊）：/daqu 大区数据（TP团队 / Moore团队）、/shuaxin 看板刷新时间、/kongtou 今日空投清单是否已生成。也可以直接问「大区数据」「看板刷新时间」「空投清单生成了吗」。\n" +
   "查某个地址的业绩请用 @TT996_bot。\n\n" +
   "想接着上一条追问：对我的那条回复点「回复」再写问题。";
 
@@ -31,7 +33,12 @@ export const CHAT_SYSTEM = [
 
 export const CHAT_FAILED = "Gemini 现在比较忙或额度用完了，请稍后再问一次。";
 
-export const COMMANDS = [["help", "怎么用 / 能查哪些看板数字"]];
+export const COMMANDS = [
+  ["help", "怎么用 / 能查哪些看板数字"],
+  ["daqu", "大区数据（TP团队 / Moore团队）"],
+  ["shuaxin", "看板刷新时间"],
+  ["kongtou", "今日空投清单是否已生成"],
+];
 
 export function isOwnerDm(msg, env) {
   const owner = String(env.OWNER_ID || "");
@@ -47,6 +54,14 @@ export async function handleUpdate(update, env, deps) {
   const text = String(msg.text || "").trim();
   if (!text) return "ignored:empty";
   if (/^\/(start|help)(@\w+)?(\s|$)/i.test(text)) { await deps.send(chatId, HELP); return "help"; }
+  // 主人只读查询：能走到这里的已经是 OWNER_ID 本人私聊（isOwnerDm 在上面拦截），别人和群里都不会触发。
+  const ownerQuery = parseOwnerQuery(text);
+  if (ownerQuery) {
+    if (deps.typing) await deps.typing(chatId).catch(() => {});
+    const ans = await (deps.ownerQuery || fetchOwnerQuery)(env, ownerQuery).catch(() => "暂时查不到，请稍后再试。");
+    await deps.send(chatId, ans);
+    return "owner-query:" + ownerQuery;
+  }
   if (text.startsWith("/")) { await deps.send(chatId, "未知命令。直接用中文问就行，发 /help 看例子。"); return "unknown-cmd"; }
   if (/^0x[0-9a-fA-F]{40}$/.test(text)) { await deps.send(chatId, "查这个地址的业绩请用 @TT996_bot（直接发 0x 地址）。想问别的，把问题和地址一起发我。"); return "addr"; }
   if (deps.typing) await deps.typing(chatId).catch(() => {});
