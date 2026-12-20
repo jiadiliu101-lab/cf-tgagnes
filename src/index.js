@@ -16,6 +16,7 @@ import { runBalWatch, readBalances, isBalOnlyCron, EVERY_MS as BAL_EVERY_MS } fr
 import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
+import { isFundsDispatchCron, runFundsDispatch } from "./funds-dispatch.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
 import { handleAgnesQueryUpdate, grantStore, parseGrantCmd, handleGrantAdmin } from "./tpquery.js";
 import {
@@ -304,6 +305,7 @@ export default {
     if (isDailyReportCron(event) && !only0003) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
     if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
     if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
+    if (isFundsDispatchCron(event)) ctx.waitUntil(runFundsDispatch(env).then((r) => { if (!r.ok) safeLog("funds-dispatch", r.error); }).catch((e) => safeLog("funds-dispatch", e && e.message)));
     if (only0003) return;
     ctx.waitUntil(runTpBuyWatch(env));
     ctx.waitUntil(armTpBalWatch(env, true)); // 余额监控每 2 分钟 cron 直接查一次，BotStore 闹钟作备份
