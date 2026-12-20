@@ -9,9 +9,11 @@ export const COMMANDS = [
   ["liebiao", "本群在播报的地址"],
   ["ceshi", "马上发一次：/ceshi（全部）或 /ceshi 地址"],
   ["beizhu", "群内备注：/beizhu 地址 名称（不写名称 = 删除）"],
+  ["bobaoqu", "加入大区播报：/bobaoqu TP团队"],
+  ["quxiaoqu", "取消大区播报：/quxiaoqu TP团队"],
   ["help", "使用说明"],
 ];
-const ALIAS = { "播报": "bobao", "取消播报": "quxiao", "播报列表": "liebiao", "播报测试": "ceshi", "发送": "ceshi", "查": "ceshi", "备注": "beizhu", "帮助": "help", start: "help" };
+const ALIAS = { "播报大区": "bobaoqu", "取消播报大区": "quxiaoqu", "播报": "bobao", "取消播报": "quxiao", "播报列表": "liebiao", "播报测试": "ceshi", "发送": "ceshi", "查": "ceshi", "备注": "beizhu", "帮助": "help", start: "help" };
 
 export const HELP = [
   "业绩播报机器人（只有主人能操作）",
@@ -21,6 +23,9 @@ export const HELP = [
   "/发送 — 马上发一次本群全部（或 /播报测试、/ceshi）",
   "/发送 地址 — 马上发这几个地址（可多个，不用先加入播报）",
   "/备注 地址 名称 — 本群显示的名称（只在本群用，和看板备注无关）；/备注 地址 不写名称 = 删除",
+  "/播报大区 TP团队 — 加入大区播报（TP团队/Moore团队/公司账号）",
+  "/取消播报大区 TP团队 — 取消大区播报",
+  "/发送 TP团队 — 马上发一次大区",
   "",
   "北京 09:00–23:00 每个整点，每个地址发一条：总业绩、今日新增、伞下已领、团队卖出 TP（按备注去重，和看板一致）。",
 ].join("\n");
@@ -57,6 +62,15 @@ export function renderTeam(addr, v, label) {
   ].join("\n");
 }
 
+export const REGION_NAMES = ["TP团队", "Moore团队", "公司账号"];
+export function renderRegion(name, v) {
+  return [name, `今日新增 ${fmt(v.today)} U`, "", `累计业绩 ${fmt(v.total)} U`].join("\n");
+}
+const regionKey = (chatId) => "regions:" + chatId;
+async function getRegionSubs(store, chatId) { return (await store.get(regionKey(chatId))) || []; }
+async function setRegionSubs(store, chatId, list) {
+  if (list.length) await store.put(regionKey(chatId), list); else await store.delete(regionKey(chatId));
+}
 const subsKey = (chatId) => "subs:" + chatId;
 const labelKey = (chatId) => "label:" + chatId;
 async function getLabels(store, chatId) { return (await store.get(labelKey(chatId))) || {}; }
@@ -69,11 +83,11 @@ async function setSubs(store, chatId, list) {
 /** 看板数据是否能用：读到备注、45 分钟内更新过。返回 {ok, teams, why} */
 export function checkTeams(data, nowMs) {
   if (!data || typeof data !== "object") return { ok: false, why: "看板数据读取失败" };
-  if (!data.notesOk) return { ok: false, why: "看板这一轮没读到备注" };
+  if (!data.notesOk && !(data.regions && Object.keys(data.regions).length)) return { ok: false, why: "看板这一轮没读到备注" };
   const gen = Number(data.generatedAt) || 0;
   const genMs = gen > 1e12 ? gen : gen * 1000;
   if (!genMs || nowMs - genMs > STALE_MS) return { ok: false, why: "看板数据超过 45 分钟没更新" };
-  return { ok: true, teams: data.teams || {} };
+  return { ok: true, teams: data.notesOk ? (data.teams || {}) : {}, regions: data.regions || {} };
 }
 
 /** 处理一条 Telegram update。只有主人发的命令才处理，其他人一律不理。返回处理结果字符串（测试用）。 */
@@ -94,7 +108,11 @@ export async function handleUpdate(update, ctx) {
   if (p.cmd === "liebiao") {
     const list = await getSubs(ctx.store, chatId);
     const lb = await getLabels(ctx.store, chatId);
-    await reply(list.length ? `本群播报 ${list.length} 个地址（北京 09:00–23:00 每个整点）：\n` + list.map((a) => lb[a] ? `${lb[a]}  ${a}` : a).join("\n") : "本群还没有播报的地址。发 /播报 地址 加入。");
+    const rlist = await getRegionSubs(ctx.store, chatId);
+    const parts = [];
+    if (list.length) parts.push(`本群播报 ${list.length} 个地址（北京 09:00–23:00 每个整点）：\n` + list.map((a) => lb[a] ? `${lb[a]}  ${a}` : a).join("\n"));
+    if (rlist.length) parts.push("本群播报大区：\n" + rlist.join("\n"));
+    await reply(parts.length ? parts.join("\n\n") : "本群还没有播报的地址。发 /播报 地址 加入，或 /播报大区 TP团队。");
     return "list";
   }
 
@@ -130,6 +148,23 @@ export async function handleUpdate(update, ctx) {
     return "add";
   }
 
+  if (p.cmd === "bobaoqu" || p.cmd === "quxiaoqu") {
+    const names = REGION_NAMES.filter((n) => p.args.includes(n));
+    if (!names.length) { await reply("格式：/播报大区 TP团队（可选 TP团队/Moore团队/公司账号）"); return "usage"; }
+    let list = await getRegionSubs(ctx.store, chatId);
+    if (p.cmd === "quxiaoqu") {
+      list = list.filter((n) => !names.includes(n));
+      await setRegionSubs(ctx.store, chatId, list);
+      await reply("已取消大区播报：\n" + names.join("\n"));
+      return "del-region";
+    }
+    const added = names.filter((n) => !list.includes(n));
+    list = [...list, ...added];
+    await setRegionSubs(ctx.store, chatId, list);
+    await reply(added.length ? "已加入大区播报（北京 09:00–23:00 每个整点）：\n" + added.join("\n") : "已经在播报：\n" + names.join("\n"));
+    return "add-region";
+  }
+
   if (p.cmd === "beizhu") {
     const m = p.args.match(/^(0x[0-9a-fA-F]{40})\s*([\s\S]*)$/);
     if (!m) { await reply("格式：/备注 0x地址 名称（不写名称 = 删除本群备注）"); return "usage"; }
@@ -143,6 +178,16 @@ export async function handleUpdate(update, ctx) {
   }
 
   if (p.cmd === "ceshi") {
+    const regionNames = REGION_NAMES.filter((n) => p.args.includes(n));
+    if (regionNames.length) {
+      const chk = checkTeams(await ctx.getTeams(), ctx.now());
+      if (!chk.ok) { await reply("现在发不了：" + chk.why); return "test"; }
+      for (const n of regionNames) {
+        if (chk.regions && chk.regions[n]) await ctx.send(chatId, renderRegion(n, chk.regions[n]));
+        else await reply(n + " 暂时没有数据（看板还没输出大区数据）。");
+      }
+      return "send-region";
+    }
     const only = [...new Set((p.args.match(ADDR_RE) || []).map((a) => a.toLowerCase()))];
     if (only.length) {
       const chk = checkTeams(await ctx.getTeams(), ctx.now());
@@ -165,7 +210,8 @@ export async function handleUpdate(update, ctx) {
 /** 给一个群发播报。返回 {sent, skipped, why} */
 export async function broadcastChat(ctx, chatId, data) {
   const list = await getSubs(ctx.store, chatId);
-  if (!list.length) return { sent: 0, why: "本群还没有播报的地址" };
+  const rlist = await getRegionSubs(ctx.store, chatId);
+  if (!list.length && !rlist.length) return { sent: 0, why: "本群还没有播报的地址" };
   const chk = checkTeams(data || await ctx.getTeams(), ctx.now());
   if (!chk.ok) return { sent: 0, why: chk.why };
   let sent = 0, skipped = 0;
@@ -175,6 +221,11 @@ export async function broadcastChat(ctx, chatId, data) {
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
     const ok = await ctx.send(chatId, renderTeam(a, v, lb[a]));
     if (ok !== false) sent++;
+  }
+  for (const n of rlist) {
+    const v = chk.regions && chk.regions[n];
+    if (!v) { skipped++; continue; }
+    if ((await ctx.send(chatId, renderRegion(n, v))) !== false) sent++;
   }
   return { sent, skipped };
 }
@@ -186,6 +237,8 @@ export async function broadcastAll(ctx, from = 0, data) {
   const all = await ctx.store.list({ prefix: "subs:" });
   const jobs = [];
   for (const [k, v] of all) for (const a of v || []) jobs.push([k.slice(5), a]);
+  const rall = await ctx.store.list({ prefix: "regions:" });
+  for (const [k, v] of rall) for (const n of v || []) jobs.push([k.slice(8), "region:" + n]);
   const labels = new Map();
   if (!jobs.length) return { sent: 0, skipped: 0, next: null };
   const chk = checkTeams(data || await ctx.getTeams(), ctx.now());
@@ -193,6 +246,12 @@ export async function broadcastAll(ctx, from = 0, data) {
   let sent = 0, skipped = 0, i = from;
   for (; i < jobs.length && sent < BATCH; i++) {
     const [chatId, a] = jobs[i];
+    if (a.startsWith("region:")) {
+      const n = a.slice(7); const rv = chk.regions && chk.regions[n];
+      if (!rv) { skipped++; continue; }
+      if ((await ctx.send(chatId, renderRegion(n, rv))) !== false) sent++;
+      continue;
+    }
     const v = chk.teams[a];
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
     if (!labels.has(chatId)) labels.set(chatId, await getLabels(ctx.store, chatId));
