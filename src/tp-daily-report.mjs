@@ -395,7 +395,7 @@ export async function runDailyReportCron(event, env, { lock, fetchSources, send 
   }
   const model = buildModelFromSources(pack.modelInput);
   const text = renderLocked(model);
-  const token = env?.HOST_TG_BOT_TOKEN || env?.TP_TG_BOT_TOKEN || "";
+  const token = env?.ENG_TG_BOT_TOKEN || env?.HOST_TG_BOT_TOKEN || env?.TP_TG_BOT_TOKEN || ""; // 截图机器人优先，未配置回退旧机器人防断
   const chatId = env?.ALLOWED_CHAT_ID || DEFAULT_CHAT_ID;
   const sendFn = send || sendMessageOnly;
   let sent;

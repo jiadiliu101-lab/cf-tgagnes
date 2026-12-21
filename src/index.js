@@ -708,7 +708,7 @@ export class BotStore {
       await this.ctx.storage.put("balwatch:nextAt", now + BAL_EVERY_MS);
       const st = this.ctx.storage;
       const lock = { get: async k => (await st.get(k)) ?? null, put: (k, v) => st.put(k, typeof v === "string" ? v : JSON.stringify(v)) };
-      const token = this.env.HOST_TG_BOT_TOKEN || this.env.TP_TG_BOT_TOKEN || "";
+      const token = this.env.ENG_TG_BOT_TOKEN || this.env.HOST_TG_BOT_TOKEN || this.env.TP_TG_BOT_TOKEN || "";
       const chatId = this.env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
       const r = await runBalWatch({ lock, read: addr => readBalances(addr), send: text => sendMessageOnly(token, chatId, text) });
       await st.put("balwatch:lastRunAt", now);
@@ -2130,7 +2130,7 @@ async function runTpBuyWatch(env) {
   try {
     const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
     const base = String(env.TP_DASHBOARD_URL || "https://tp-dashboard-aeg.pages.dev").replace(/\/+$/, "");
-    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const token = env.ENG_TG_BOT_TOKEN || env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
     const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
     const r = await runBuyWatch({
       lock,
