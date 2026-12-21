@@ -27,13 +27,15 @@ export async function runFundsDispatch(env, fetchFn = fetch) {
   return { ok: false, error: `GitHub ${res.status} ${text.slice(0, 200)}` };
 }
 
-// 每晚北京时间 00:00（16:00 UTC）触发 TP_dashboard 的空投快照工作流并带 send_telegram=true，
+// 每晚北京时间 00:10（16:10 UTC）触发 TP_dashboard 的空投快照工作流并带 send_telegram=true，
 // 云端直接把文字清单+空投清单/持币快照 CSV 发 Telegram（2026-12-22 起替代主人 Mac 本地脚本，主人不用再开机）。
-// refresh-pages 的每日 gate 看到当天已有 airdrop-snapshot 运行就不会再启动，不会重复快照/重复发送；
-// 万一本触发失败，gate 仍会按旧方式启动快照存清单（只是不发 Telegram），失败提醒照常。
+// 为什么 00:10：发送顺序要和主人原流程一致——内部汇总文字（00:03 那轮）→ 每日结算截图（约 00:07）→
+// 空投清单文字 → 空投清单CSV → 持币快照CSV → 空投发放截图（确认后）。快照本身只要约 30 秒，00:00 触发清单会抢到最前面。
+// refresh-pages 的每日 gate 约 00:02 先启动一次快照只存清单不发 Telegram；00:10 这次是同一快照时点重跑并发送，
+// 清单只发这一次，不重复。万一本触发失败，清单已入库，可手动补发，失败提醒照常。
 export function isAirdropDispatchCron(event) {
   const t = new Date(event?.scheduledTime || Date.now());
-  return t.getUTCHours() === 16 && t.getUTCMinutes() === 0;
+  return t.getUTCHours() === 16 && t.getUTCMinutes() === 10;
 }
 
 export async function runAirdropDispatch(env, fetchFn = fetch) {

@@ -20,9 +20,9 @@ test("204算成功", async () => {
 
 import { isAirdropDispatchCron, runAirdropDispatch } from "../src/funds-dispatch.mjs";
 
-test("北京时间00:00触发空投清单云端发送", () => {
-  assert.equal(isAirdropDispatchCron({ scheduledTime: Date.UTC(2026, 11, 22, 16, 0) }), true);
-  assert.equal(isAirdropDispatchCron({ scheduledTime: Date.UTC(2026, 11, 22, 16, 2) }), false);
+test("北京时间00:10触发空投清单云端发送（排在内部汇总和结算图之后）", () => {
+  assert.equal(isAirdropDispatchCron({ scheduledTime: Date.UTC(2026, 11, 22, 16, 10) }), true);
+  assert.equal(isAirdropDispatchCron({ scheduledTime: Date.UTC(2026, 11, 22, 16, 0) }), false);
   assert.equal(isAirdropDispatchCron({ scheduledTime: Date.UTC(2026, 11, 22, 14, 0) }), false);
 });
 
