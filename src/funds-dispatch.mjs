@@ -26,3 +26,33 @@ export async function runFundsDispatch(env, fetchFn = fetch) {
   const text = await res.text().catch(() => "");
   return { ok: false, error: `GitHub ${res.status} ${text.slice(0, 200)}` };
 }
+
+// 每晚北京时间 00:00（16:00 UTC）触发 TP_dashboard 的空投快照工作流并带 send_telegram=true，
+// 云端直接把文字清单+空投清单/持币快照 CSV 发 Telegram（2026-12-22 起替代主人 Mac 本地脚本，主人不用再开机）。
+// refresh-pages 的每日 gate 看到当天已有 airdrop-snapshot 运行就不会再启动，不会重复快照/重复发送；
+// 万一本触发失败，gate 仍会按旧方式启动快照存清单（只是不发 Telegram），失败提醒照常。
+export function isAirdropDispatchCron(event) {
+  const t = new Date(event?.scheduledTime || Date.now());
+  return t.getUTCHours() === 16 && t.getUTCMinutes() === 0;
+}
+
+export async function runAirdropDispatch(env, fetchFn = fetch) {
+  const token = env.GH_DISPATCH_TOKEN || "";
+  if (!token) return { ok: false, error: "GH_DISPATCH_TOKEN 未配置" };
+  const res = await fetchFn(
+    "https://api.github.com/repos/jiadiliu101-lab/TP_dashboard/actions/workflows/airdrop-snapshot.yml/dispatches",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "cf-tgagnes-airdrop-dispatch",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ref: "main", inputs: { send_telegram: true, send_only: "all" } }),
+    }
+  );
+  if (res.status === 204) return { ok: true };
+  const text = await res.text().catch(() => "");
+  return { ok: false, error: `GitHub ${res.status} ${text.slice(0, 200)}` };
+}
