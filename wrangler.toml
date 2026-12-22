@@ -28,5 +28,6 @@ new_sqlite_classes = ["BotStore"]
 # - 非整 10 分钟只查地址余额（src/bal-watch.mjs，USDT 不足及时提醒）；整 10 分钟跑全部任务，求购补单提醒在整 10 分钟查（src/tp-buy-watch.mjs）。
 # - 日报 / 结算推送只在 16:00、16:10、16:20 UTC（北京 00:00、00:10、00:20）跑，判断见 isDailyReportCron / isSettleCron。
 # - 北京 00:03（16:03 UTC）多一个 cron：看板 00:00 那次刷新约 00:02 定格并部署，00:03 就能用定格快照发日报 / 结算推送，不用等到 00:10（2026-12-14 用户要求）。
-# 账号免费套餐总共 5 个 cron（本 Worker 用 2 个；tp-refresh-cron、wxlh-api 各 1 个）。
-crons = ["*/2 * * * *", "3 16 * * *"]
+# 北京 00:05（16:05 UTC）再多一个 cron 给日报/结算重试（00:06 由每 2 分钟 cron 带上），防刷新慢时内部汇总滑到 00:10 被结算截图抢先。
+# 账号免费套餐总共 5 个 cron（本 Worker 用 3 个；tp-refresh-cron、wxlh-api 各 1 个）。
+crons = ["*/2 * * * *", "3 16 * * *", "5 16 * * *"]

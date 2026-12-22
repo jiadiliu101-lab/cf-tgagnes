@@ -61,6 +61,13 @@ test("16:00 UTC (Beijing 00:00) cron date is the Beijing day that just ended", (
   assert.ok(isDailyReportCron({ cron: "0 16 * * *" }));
   assert.ok(isDailyReportCron({ cron: "10 16 * * *" }));
   assert.ok(isDailyReportCron({ cron: "20 16 * * *" }));
+  // 00:05 / 00:06 重试轮（北京）：刷新慢时内部汇总不再滑到 00:10
+  assert.ok(isDailyReportCron({ cron: "5 16 * * *" }));
+  assert.ok(isSettleCron({ cron: "5 16 * * *" }));
+  assert.ok(isDailyReportCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:06:00Z") }));
+  assert.ok(isSettleCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:06:00Z") }));
+  assert.equal(isDailyReportCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:04:00Z") }), false);
+  assert.equal(isDailyReportCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:08:00Z") }), false);
 });
 
 test("cron freezes first, sends text, skips second time; does not stamp when not ready", async () => {
