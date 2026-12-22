@@ -113,6 +113,20 @@ export default {
       return new Response("ok");
     }
 
+    // 结算截图（TP_dashboard daily-shots）发送前查内部汇总/结算文字是否已发，保证顺序：
+    // 内部汇总 → 结算文字 → 结算截图 → 空投清单。只返回两个布尔，不返回任何数据。
+    // 密钥由截图机器人 Token 派生（sha256("tp-sent-status-v1:" + ENG_TG_BOT_TOKEN)），截图脚本用同一机器人 Token 现算，不另外保存。
+    if (request.method === "GET" && url.pathname === "/tp/sent-status") {
+      const date = url.searchParams.get("date") || "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !env.ENG_TG_BOT_TOKEN) return new Response("forbidden", { status: 403 });
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("tp-sent-status-v1:" + env.ENG_TG_BOT_TOKEN));
+      const key = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (!safeEqual(request.headers.get("x-sent-key") || "", key)) return new Response("forbidden", { status: 403 });
+      const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+      const [report, settle] = await Promise.all([lock.get("report:sent:" + date), lock.get("settle:sent:" + date)]);
+      return new Response(JSON.stringify({ date, report: !!report, settle: !!settle }), { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    }
+
     // 仅备用 Worker（wrangler.backup.toml 设 TPQ_BACKUP_ADMIN=1）：GitHub 工作流批量查看已见群、写入群授权。
     // 密钥由 @TT996_bot Token 派生（sha256("tpq-backup-admin-v1:" + token)），不需要另外保存；正式 Worker 上这个入口不存在。
     if (request.method === "POST" && url.pathname === "/tpq/backup-admin" && String(env.TPQ_BACKUP_ADMIN || "") === "1") {
@@ -298,16 +312,23 @@ export default {
       ownerId: env.ALLOWED_CHAT_ID,
     }))) return;
     // cron 每 2 分钟一次：非整 10 分钟只查地址余额（USDT 不足及时提醒，不等闹钟链）；整 10 分钟跑全部任务（和原来一样）。
-    // 日报/结算/清理只在北京 00:00、00:10、00:20 跑，求购补单提醒整 10 分钟查。
-    // 北京 00:03 的专用 cron（"3 16 * * *"）只跑日报 / 结算。
-    if (isBalOnlyCron(event)) { ctx.waitUntil(armTpBalWatch(env, true)); return; }
-    const only0003 = String(event?.cron || "") === "3 16 * * *";
-    if (isDailyReportCron(event) && !only0003) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
-    if (isDailyReportCron(event)) ctx.waitUntil(runTpDailyReport(event, env));
-    if (isSettleCron(event)) ctx.waitUntil(runTpSettlePush(event, env));
+    // 日报/结算在北京 00:00、00:03、00:05、00:06、00:10、00:20 跑（00:03/00:05 专用 cron，00:06 由每 2 分钟 cron 带上），求购补单提醒整 10 分钟查。
+    // 北京 00:06（16:06 UTC）由每 2 分钟 cron 带上日报/结算重试，不走余额-only 提前返回。
+    const t6 = new Date(Number(event?.scheduledTime || Date.now()));
+    const retry0006 = t6.getUTCHours() === 16 && t6.getUTCMinutes() === 6;
+    if (isBalOnlyCron(event) && !retry0006) { ctx.waitUntil(armTpBalWatch(env, true)); return; }
+    const only0003 = ["3 16 * * *", "5 16 * * *"].includes(String(event?.cron || ""));
+    if (isDailyReportCron(event) && !only0003 && !retry0006) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
+    // 内部汇总先发、结算文字紧随其后，串行不并行，保证截图机器人私聊顺序（结算截图在 TP_dashboard 等这两个 sent 标记）。
+    if (isDailyReportCron(event) || isSettleCron(event)) {
+      ctx.waitUntil((async () => {
+        if (isDailyReportCron(event)) await runTpDailyReport(event, env);
+        if (isSettleCron(event)) await runTpSettlePush(event, env);
+      })());
+    }
     if (isFundsDispatchCron(event)) ctx.waitUntil(runFundsDispatch(env).then((r) => { if (!r.ok) safeLog("funds-dispatch", r.error); }).catch((e) => safeLog("funds-dispatch", e && e.message)));
     if (isAirdropDispatchCron(event)) ctx.waitUntil(runAirdropDispatch(env).then((r) => { if (!r.ok) safeLog("airdrop-dispatch", r.error); }).catch((e) => safeLog("airdrop-dispatch", e && e.message)));
-    if (only0003) return;
+    if (only0003 || retry0006) { ctx.waitUntil(armTpBalWatch(env, true)); return; }
     ctx.waitUntil(runTpBuyWatch(env));
     ctx.waitUntil(armTpBalWatch(env, true)); // 余额监控每 2 分钟 cron 直接查一次，BotStore 闹钟作备份
     ctx.waitUntil(runTpDashWatch(env));

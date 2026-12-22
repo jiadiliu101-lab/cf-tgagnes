@@ -446,19 +446,21 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
 
 export function isSettleCron(event) {
   const cron = String(event?.cron || "");
-  if (/^(0|3|10|20) 16 \* \* \*$/.test(cron)) return true;
+  if (/^(0|3|5|6|10|20) 16 \* \* \*$/.test(cron)) return true;
   if (cron && cron !== "*/10 * * * *" && cron !== "*/2 * * * *") return false;
   const d = new Date(Number(event?.scheduledTime || Date.now()));
-  return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
+  return d.getUTCHours() === 16 && [0, 5, 6, 10, 20].includes(d.getUTCMinutes());
 }
 
-// 日报在 16:00 / 16:03 / 16:10 / 16:20 UTC（北京 00:00 / 00:03 / 00:10 / 00:20）都会尝试（00:03 是专门的 cron：看板 00:00 那次刷新约 00:02 部署完，定格快照此时已可用）；
-// 前两次只用已定格的快照发，最后一次（00:20）快照仍没有才退回实时数据。已发送锁防止重复。
+// 日报在 16:00 / 16:03 / 16:05 / 16:06 / 16:10 / 16:20 UTC（北京 00:00 / 00:03 / 00:05 / 00:06 / 00:10 / 00:20）都会尝试；
+// 00:03、00:05 是专门的 cron，00:06 由每 2 分钟 cron 带上。加 00:05/00:06 重试是因为刷新慢时定格快照 00:03 还没上站，
+// 旧版下一轮要等 00:10，结算截图（约 00:05）就抢到内部汇总前面（2026-12-23 凌晨实测乱序）。
+// 00:20 前只用已定格的快照发，最后一次（00:20）快照仍没有才退回实时数据。已发送锁防止重复。
 export function isDailyReportCron(event) {
   const cron = String(event?.cron || "");
-  if (/^(0|3|10|20) 16 \* \* \*$/.test(cron)) return true;
+  if (/^(0|3|5|6|10|20) 16 \* \* \*$/.test(cron)) return true;
   if (cron && cron !== "*/10 * * * *" && cron !== "*/2 * * * *") return false;
   const d = new Date(Number(event?.scheduledTime || Date.now()));
-  return d.getUTCHours() === 16 && [0, 10, 20].includes(d.getUTCMinutes());
+  return d.getUTCHours() === 16 && [0, 5, 6, 10, 20].includes(d.getUTCMinutes());
 }
 
