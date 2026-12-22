@@ -65,7 +65,7 @@ test("16:00 UTC (Beijing 00:00) cron date is the Beijing day that just ended", (
 
 test("cron freezes first, sends text, skips second time; does not stamp when not ready", async () => {
   const lock = memoryLock();
-  const env = { HOST_TG_BOT_TOKEN: "x", ALLOWED_CHAT_ID: "6911005579" };
+  const env = { ENG_TG_BOT_TOKEN: "eng", HOST_TG_BOT_TOKEN: "x", ALLOWED_CHAT_ID: "6911005579" };
   const event = { scheduledTime: Date.parse("2026-11-30T16:00:00Z"), cron: "0 16 * * *" };
   const sent = [];
   const r1 = await runSettlePushCron(event, env, {
@@ -73,12 +73,13 @@ test("cron freezes first, sends text, skips second time; does not stamp when not
     referrerMap: null,
     cumulative: null,
     freeze: async () => ({ rec }),
-    send: async (_t, chat, text) => { sent.push({ chat, text }); return { ok: true }; },
+    send: async (tok, chat, text) => { sent.push({ tok, chat, text }); return { ok: true }; },
   });
   assert.equal(r1.ok, true);
   assert.equal(r1.date, "2026-11-30");
   assert.equal(sent.length, 1);
   assert.equal(sent[0].chat, "6911005579");
+  assert.equal(sent[0].tok, "eng"); // 截图机器人优先，不走旧机器人
   assert.match(sent[0].text, /TP 每日结算 · 2026-11-30/);
   assert.equal(sent[0].text.includes("测试"), false);
   assert.equal(await alreadySent(lock, "2026-11-30"), true);
