@@ -8,7 +8,7 @@ workers_dev = true
 [vars]
 MEAL_DATA_URL = "https://tp-dashboard-aeg.pages.dev/all/meal.json"
 # 允许使用的客服群 ID（逗号分隔）。未填时只有 /qunhao、/help 可用。
-ALLOWED_CHATS = "-5385931617"
+ALLOWED_CHATS = "-1006082790194"
 # 运行环境标记：备份文件会带上它，恢复时禁止把测试环境的备份写进生产。
 MEAL_ENV = "production"
 # 机器人主人的 Telegram ID（和 qa / report 一样）。只有主人能私聊机器人；私聊查询照常，写操作只试算不记账。
