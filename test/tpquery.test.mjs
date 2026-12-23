@@ -758,3 +758,35 @@ test("大区 = biggest direct leg (switches as legs grow); 小区 = 伞下 − �
   assert.match(one, /大区业绩：合计 3,000 U（1000U股东 3,000 \+ 认购 0）/);
   assert.match(one, /小区业绩：合计 0 U（1000U股东 0 \+ 认购 0）/);
 });
+
+test("bindall: all-query group, unbindall restores scope", async () => {
+  const d = mkDeps();
+  // 无根地址也可开通全查
+  assert.equal(await handleGrantAdmin(env, "/bindall " + GID, d), true);
+  assert.match(d.sent.at(-1).text, /已开通全查/);
+  // 群里查范围外地址（上级、侧枝）都能查
+  await handleAgnesQueryUpdate(gmsg(61, A[1]), env, d);
+  assert.match(d.sent.at(-1).text, /个人入金/);
+  await handleAgnesQueryUpdate(gmsg(62, B), env, d);
+  assert.match(d.sent.at(-1).text, /地址：/);
+  // /grants 显示全查
+  await handleGrantAdmin(env, "/grants", d);
+  assert.match(d.sent.at(-1).text, /全查（不限范围）/);
+  // 关闭全查且无根地址 -> 授权撤销，群沉默
+  assert.equal(await handleGrantAdmin(env, "/unbindall " + GID, d), true);
+  assert.match(d.sent.at(-1).text, /已关闭全查/);
+  assert.equal(await handleAgnesQueryUpdate(gmsg(63, A[5]), env, d), "group:unauthorized");
+  // 有根地址时开通再关闭，恢复原范围
+  await handleGrantAdmin(env, "/grant " + GID + " " + A[3], d);
+  await handleGrantAdmin(env, "/bindall " + GID, d);
+  await handleAgnesQueryUpdate(gmsg(64, A[1]), env, d);
+  assert.match(d.sent.at(-1).text, /个人入金/);
+  await handleGrantAdmin(env, "/unbindall " + GID, d);
+  assert.match(d.sent.at(-1).text, /恢复按根地址范围/);
+  await handleAgnesQueryUpdate(gmsg(65, A[1]), env, d);
+  assert.equal(d.sent.at(-1).text, NO_PERM);
+  // normalizeGrant: all 无根保留，普通无根丢弃
+  assert.equal(normalizeGrant({ chatId: GID, all: true, roots: [] }).all, true);
+  assert.equal(normalizeGrant({ chatId: GID, roots: [] }), null);
+  assert.deepEqual(parseGrantCmd("/bindall " + GID), { name: "bindall", args: [GID] });
+});
