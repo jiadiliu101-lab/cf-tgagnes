@@ -49,8 +49,8 @@ jobs:
           [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能上线（当前 $GITHUB_ACTOR）"; exit 1; }
           [ ${#WANT} -ge 7 ] && [ "${GITHUB_SHA#"$WANT"}" != "$GITHUB_SHA" ] || { echo "::error::提交号不对：填的是 $WANT，main 最新是 $GITHUB_SHA"; exit 1; }
           echo "上线提交 $GITHUB_SHA，操作人 $GITHUB_ACTOR"
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: 单元测试
@@ -68,13 +68,13 @@ jobs:
           ALLOW_SET_KEY: "1"
         run: bash scripts/backup-prod.sh
       - name: 记录可回滚的版本
-        run: npx --yes wrangler@4 deployments list 2>/dev/null | tail -20 || true
+        run: npx --yes wrangler@4.176.0 deployments list 2>/dev/null | tail -20 || true
       - name: 部署
-        run: npx --yes wrangler@4 deploy --var "CODE_VERSION:${GITHUB_SHA}"
+        run: npx --yes wrangler@4.176.0 deploy --var "CODE_VERSION:${GITHUB_SHA}"
       - name: 写入 Worker 密钥
         run: |
-          printf %s "$MEAL_TOKEN" | npx --yes wrangler@4 secret put TG_BOT_TOKEN
-          printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4 secret put WEBHOOK_SECRET
+          printf %s "$MEAL_TOKEN" | npx --yes wrangler@4.176.0 secret put TG_BOT_TOKEN
+          printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48 | tr -d '\n' | npx --yes wrangler@4.176.0 secret put WEBHOOK_SECRET
       - name: 设置 Webhook 和命令菜单（不丢弃排队消息）
         run: |
           SECRET=$(printf %s "$MEAL_TOKEN" | sha256sum | cut -c1-48)

@@ -21,17 +21,17 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: 日报 / 结算 / 查询服务器单元测试
         run: node --test test/settle-push.test.mjs test/tpq-server.test.mjs test/tpq-perf.test.mjs
       - name: 部署前的版本（回滚用）
-        run: npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -40
+        run: npx --yes wrangler@4.176.0 deployments list --name cf-tgagnes 2>&1 | tail -40
       - name: 打包查询服务器代码（服务器从 /tpq/bundle 下载）
         run: bash server/build-bundle.sh
       - name: 部署
-        run: npx --yes wrangler@4 deploy
+        run: npx --yes wrangler@4.176.0 deploy
       - name: 部署后的版本
-        run: npx --yes wrangler@4 deployments list --name cf-tgagnes 2>&1 | tail -15
+        run: npx --yes wrangler@4.176.0 deployments list --name cf-tgagnes 2>&1 | tail -15

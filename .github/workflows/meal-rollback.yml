@@ -32,12 +32,12 @@ jobs:
         run: |
           [ "$CONFIRM" = "回滚" ] || { echo "::error::confirm 要填「回滚」"; exit 1; }
           [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能回滚"; exit 1; }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: 回滚代码版本
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          npx --yes wrangler@4 deployments list | tail -20
-          if [ -n "$VERSION" ]; then npx --yes wrangler@4 rollback "$VERSION" --message "github rollback ${GITHUB_RUN_ID}" -y; else npx --yes wrangler@4 rollback --message "github rollback ${GITHUB_RUN_ID}" -y; fi
+          npx --yes wrangler@4.176.0 deployments list | tail -20
+          if [ -n "$VERSION" ]; then npx --yes wrangler@4.176.0 rollback "$VERSION" --message "github rollback ${GITHUB_RUN_ID}" -y; else npx --yes wrangler@4.176.0 rollback --message "github rollback ${GITHUB_RUN_ID}" -y; fi
           sleep 10
           curl -sf https://tp-meal-bot.jiadiliu101.workers.dev/health | jq -c '{ok,writable,codeVersion}' || echo "旧版本没有 /health，属正常"
