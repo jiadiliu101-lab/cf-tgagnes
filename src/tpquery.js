@@ -20,6 +20,7 @@ import { remoteQuery, remotePeriod } from "./tpq-remote.js";
 import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
 import { runDailyReportCron, storeLock } from "./tp-daily-report.mjs";
 import { loadSettings, handleSettingsDm, localText, withPrefix } from "./bot-settings.js";
+import { appendPresaleToCard } from "./presale-client.mjs";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
@@ -1000,9 +1001,12 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
     }
     if (addrs.length) {
       for (const a of addrs) {
-        let out;
-        out = await remoteQuery(env, { mode: "owner", addr: a });
-        if (!out) { try { out = await ownerQuery(env, a); } catch { out = "查询失败，请稍后再试。"; } }
+        let out = await remoteQuery(env, { mode: "owner", addr: a });
+        let isCard = !!out && !out.startsWith("没找到") && !out.startsWith("查询失败");
+        if (!out) {
+          try { out = await ownerQuery(env, a); isCard = !out.startsWith("没找到"); } catch { out = "查询失败，请稍后再试。"; isCard = false; }
+        }
+        if (isCard) out = await appendPresaleToCard(env, a, out, { isZh: true });
         await deps.tg("sendMessage", { chat_id: chatId, text: out, disable_web_page_preview: true });
       }
       return "dm:owner-query";
@@ -1117,19 +1121,26 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
     }
   }
   let out;
+  let isCard = false;
   // 先交给自己的服务器算（不受 50 个子请求限制）；不可用时退回本地。全查群走 owner 模式不限范围。
   if (isAllGrant(g)) {
     out = await remoteQuery(env, { mode: "owner", addr: q.addr });
-    if (!out) { try { out = await ownerQuery(env, q.addr); } catch { out = S.failed; } }
+    isCard = !!out && !out.startsWith("没找到") && !out.startsWith("查询失败");
+    if (!out) {
+      try { out = await ownerQuery(env, q.addr); isCard = !out.startsWith("没找到"); } catch { out = S.failed; isCard = false; }
+    }
   } else {
     out = await remoteQuery(env, { mode: "group", addr: q.addr, roots: grantRoots(g), S });
+    isCard = !!out && out !== S.noPerm && out !== S.failed && !out.startsWith("没找到") && !out.startsWith("查询失败");
     if (!out) {
       try {
         const root = await pickQueryRoot(env, q.addr, grantRoots(g));
         out = root ? await scopedQuery(env, q.addr, root, S) : S.noPerm;
-      } catch { out = S.failed; }
+        isCard = out !== S.noPerm && out !== S.failed;
+      } catch { out = S.failed; isCard = false; }
     }
   }
+  if (isCard) out = await appendPresaleToCard(env, q.addr, out, { isZh: isZh(lg.lang) });
   await deps.tg("sendMessage", { chat_id: chatId, text: out, reply_to_message_id: msg.message_id, allow_sending_without_reply: true, disable_web_page_preview: true });
   return out === S.noPerm ? "group:no-perm" : "group:answered";
 }

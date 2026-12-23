@@ -1,0 +1,251 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  clearPresaleCache,
+  presaleConfig,
+  fetchPresaleBundle,
+  presaleForAddress,
+  appendPresaleLines,
+  appendPresaleToCard,
+} from "../src/presale-client.mjs";
+import { formatSummary, formatAddress, execTool } from "../src/tp.js";
+import { handleAgnesQueryUpdate, handleGrantAdmin, grantStore } from "../src/tpquery.js";
+
+const ADDR_1 = "0x1111111111111111111111111111111111111111";
+const ADDR_2 = "0x2222222222222222222222222222222222222222";
+const OWNER = "6911005579";
+const FAKE_BASE = "https://private-vault.example.test";
+const FAKE_TOKEN = "secret-token-for-unit-test";
+
+test("presaleConfig returns null when unset or non-https", () => {
+  assert.equal(presaleConfig({}), null);
+  assert.equal(presaleConfig({ PRESALE_SOURCE_URL: FAKE_BASE }), null);
+  assert.equal(presaleConfig({ PRESALE_SOURCE_TOKEN: FAKE_TOKEN }), null);
+  assert.equal(presaleConfig({ PRESALE_SOURCE_URL: "http://insecure.example.test", PRESALE_SOURCE_TOKEN: FAKE_TOKEN }), null);
+  assert.deepEqual(presaleConfig({ PRESALE_SOURCE_URL: FAKE_BASE + "/", PRESALE_SOURCE_TOKEN: FAKE_TOKEN }), {
+    url: FAKE_BASE,
+    token: FAKE_TOKEN,
+  });
+});
+
+test("fetchPresaleBundle returns null with zero fetches when unconfigured", async () => {
+  let called = 0;
+  const res = await fetchPresaleBundle({}, { fetchImpl: async () => { called++; return new Response("{}"); } });
+  assert.equal(res, null);
+  assert.equal(called, 0);
+});
+
+test("fetchPresaleBundle merges deposits and member-areas and degrades gracefully on error", async () => {
+  const seen = [];
+  const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const res = await fetchPresaleBundle(
+    { PRESALE_SOURCE_URL: FAKE_BASE, PRESALE_SOURCE_TOKEN: FAKE_TOKEN },
+    {
+      fetchImpl: async (url, init) => {
+        seen.push({ url: String(url), tok: init.headers["X-Finance-Bot-Token"] });
+        if (String(url).includes("/api/deposits")) {
+          return new Response(JSON.stringify({
+            updatedAt: "2026-12-24 01:00:00",
+            summary: { totalAmountUsd: "6100.0000", validOrders: 37, uniqueAddresses: 29, todayAmountUsd: "300.0000", todayOrders: 2 },
+            items: [
+              { address: ADDR_1, amountUsd: "300.0000", date: todayStr, status: "释放中" },
+              { address: ADDR_1, amountUsd: "100.0000", date: "2026-12-20", status: "已作废" },
+            ],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          summary: { total_members: 12273, perf_members: 275, total_real_invest_usd: "6100.0000", total_real_orders: 37 },
+          items: [
+            {
+              address: ADDR_1,
+              personal_invest_usd: "300.0000",
+              team_perf_usd: "900.0000",
+              line_perf_usd: "1200.0000",
+              big_area_perf_usd: "600.0000",
+              small_area_perf_usd: "300.0000",
+            },
+          ],
+        }), { status: 200 });
+      },
+    }
+  );
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((s) => s.tok === FAKE_TOKEN));
+  assert.equal(res.summary.totalUsd, 6100);
+  assert.equal(res.summary.todayUsd, 300);
+  assert.equal(res.summary.uniqueAddresses, 29);
+  const e1 = presaleForAddress(res, ADDR_1);
+  assert.equal(e1.personal, 300);
+  assert.equal(e1.team, 900);
+  assert.equal(e1.bigArea, 600);
+  assert.equal(e1.smallArea, 300);
+  assert.equal(e1.todayPersonal, 300);
+  assert.equal(e1.todayOrders, 1);
+  assert.equal(presaleForAddress(res, ADDR_2), null);
+
+  // Error path fails closed without throwing or leaking secrets
+  const errRes = await fetchPresaleBundle(
+    { PRESALE_SOURCE_URL: FAKE_BASE, PRESALE_SOURCE_TOKEN: FAKE_TOKEN },
+    { fetchImpl: async () => new Response("boom " + FAKE_TOKEN, { status: 502 }) }
+  );
+  assert.equal(errRes, null);
+});
+
+test("appendPresaleLines adds presale breakdown and combined totals cleanly", () => {
+  const card = [
+    `地址：${ADDR_1}`,
+    "日期：2026-12-24",
+    "个人入金：合计 1,000 U（1000U股东 1,000 + 认购 0）",
+    "伞下入金：合计 2,500 U（1000U股东 2,000 + 认购 500）",
+  ].join("\n");
+  const out = appendPresaleLines(card, {
+    personal: 300,
+    team: 900,
+    line: 1200,
+    bigArea: 600,
+    smallArea: 300,
+    todayPersonal: 300,
+    todayOrders: 1,
+  });
+  assert.match(out, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
+  assert.match(out, /今日预售理财：300 U（1 笔）/);
+  assert.match(out, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 3,400 U/);
+  assert.doesNotMatch(out, /private-vault/);
+});
+
+test("tp.js formatSummary, formatAddress, and execTool include presale when configured and stay identical when unset", async () => {
+  const baseSummary = {
+    dataCutTime: 1735000000,
+    dataCutBlock: 123,
+    totalUsdt: 10000,
+    subUsdt: 4000,
+    nodeUsdt: 6000,
+    subCount: 10,
+    subscribers: 8,
+    nodeCount: 6,
+    registered: 20,
+    todayBeijing: { date: "2026-12-24", totalUsdt: 500, subUsdt: 500, nodeUsdt: 0, binds: 2, usdtOut: 0, tpOut: 0 },
+  };
+  const plainSum = formatSummary(baseSummary);
+  assert.doesNotMatch(plainSum, /预售理财/);
+  const withSum = formatSummary(baseSummary, { summary: { totalUsd: 6100, totalOrders: 37, uniqueAddresses: 29, todayUsd: 300, todayOrders: 2 } });
+  assert.match(withSum, /总业绩：16,100 USDT（认购 4,000 \+ 绑定合约入金 6,000 \+ 预售理财 6,100）/);
+  assert.match(withSum, /预售理财：37 笔 \/ 29 个地址（今日 2 笔 \/ 300 USDT）/);
+  assert.match(withSum, /新增业绩 800 USDT（认购 500 \+ 1000U 0 \+ 预售理财 300）/);
+
+  const addrText = formatAddress({ address: ADDR_1, personalUsdt: 1000, personalSubUsdt: 0, personalNodeUsdt: 1000, teamUsdt: 2000 }, "测试", { personal: 300, team: 900, line: 1200, bigArea: 600, smallArea: 300 });
+  assert.match(addrText, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
+  assert.match(addrText, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 2,900 U/);
+
+  // execTool get_presale_summary fails closed when unset
+  const noCfg = await execTool({}, "get_presale_summary", {});
+  assert.ok(noCfg.error);
+
+  // execTool get_summary merges presale when configured
+  clearPresaleCache();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === "/summary.json") return new Response(JSON.stringify(baseSummary), { status: 200 });
+    if (u.pathname === "/api/deposits") {
+      return new Response(JSON.stringify({ summary: { totalAmountUsd: "6100.0000", validOrders: 37, uniqueAddresses: 29, todayAmountUsd: "300.0000", todayOrders: 2 }, items: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ summary: {}, items: [] }), { status: 200 });
+  };
+  try {
+    const res = await execTool(
+      { TP_DASHBOARD_URL: "https://dash.example.test", PRESALE_SOURCE_URL: FAKE_BASE, PRESALE_SOURCE_TOKEN: FAKE_TOKEN },
+      "get_summary",
+      {}
+    );
+    assert.equal(res.totalWithPresaleUsdt, 16100);
+    assert.equal(res.todayWithPresaleUsdt, 800);
+    assert.equal(res.presale.totalUsd, 6100);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearPresaleCache();
+  }
+});
+
+test("handleAgnesQueryUpdate appends presale on authorized card and NEVER calls presale on out-of-scope", async () => {
+  clearPresaleCache();
+  const origFetch = globalThis.fetch;
+  let presaleCalls = 0;
+  const ROOT = "0x3333333333333333333333333333333333333333";
+  const OUT = "0x4444444444444444444444444444444444444444";
+
+  globalThis.fetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === "/api/deposits" || u.pathname === "/api/member-areas") {
+      presaleCalls++;
+      return new Response(JSON.stringify({
+        summary: { totalAmountUsd: "300.0000", validOrders: 1, uniqueAddresses: 1, todayAmountUsd: "0", todayOrders: 0 },
+        items: u.pathname === "/api/member-areas"
+          ? [{ address: ADDR_1, personal_invest_usd: "300.0000", team_perf_usd: "500.0000", line_perf_usd: "800.0000", big_area_perf_usd: "500.0000", small_area_perf_usd: "0.0000" }]
+          : [{ address: ADDR_1, amountUsd: "300.0000", date: "2026-12-20", status: "释放中" }],
+      }), { status: 200 });
+    }
+    if (u.pathname === "/api/notes") return new Response(JSON.stringify({ notes: {} }), { status: 200 });
+    if (u.pathname === `/bot/a/${ADDR_1}.json`) {
+      return new Response(JSON.stringify({ address: ADDR_1, uplines: [ROOT], personalUsdt: 1000, personalNodeUsdt: 1000, personalSubUsdt: 0, teamUsdt: 2000, teamNodeUsdt: 1000, teamSubUsdt: 1000, directs: [] }), { status: 200 });
+    }
+    if (u.pathname === `/bot/a/${ROOT}.json`) {
+      return new Response(JSON.stringify({ address: ROOT, uplines: [], personalUsdt: 0, teamUsdt: 3000, directs: [] }), { status: 200 });
+    }
+    if (u.pathname === `/bot/a/${OUT}.json`) {
+      return new Response(JSON.stringify({ address: OUT, uplines: [], personalUsdt: 100, teamUsdt: 0, directs: [] }), { status: 200 });
+    }
+    return new Response("<html>", { status: 200 });
+  };
+
+  try {
+    const env = {
+      ALLOWED_CHAT_ID: OWNER,
+      TELEGRAM_BOT_TOKEN: "111222333:FAKE",
+      TP_DASHBOARD_URL: "https://dash.example.test",
+      PRESALE_SOURCE_URL: FAKE_BASE,
+      PRESALE_SOURCE_TOKEN: FAKE_TOKEN,
+    };
+    const mem = new Map([["tpq:x:cfg:settings", { texts: { prefix: "" } }]]);
+    const storage = {
+      get: async (k) => mem.get(k),
+      put: async (k, v) => { mem.set(k, JSON.parse(JSON.stringify(v))); },
+      delete: async (k) => mem.delete(k),
+      list: async ({ prefix }) => new Map([...mem].filter(([k]) => k.startsWith(prefix))),
+    };
+    const sent = [];
+    const deps = {
+      store: (p, b) => grantStore(storage, p, b),
+      tg: async (method, payload) => { sent.push(payload); return { ok: true }; },
+      agnesTg: async () => ({ ok: true, result: { id: -1001234567890, type: "supergroup", title: "测试群" } }),
+      reply: async () => {},
+    };
+    const GID = "-1001234567890";
+    await handleGrantAdmin(env, `/grant ${GID} ${ROOT}`, deps);
+
+    // Out-of-scope must NOT call presale
+    await handleAgnesQueryUpdate({
+      message: { message_id: 1, chat: { id: Number(GID), type: "supergroup" }, from: { id: 42, is_bot: false }, text: OUT },
+    }, env, deps);
+    assert.equal(presaleCalls, 0);
+
+    // In-scope appends presale and combined total
+    await handleAgnesQueryUpdate({
+      message: { message_id: 2, chat: { id: Number(GID), type: "supergroup" }, from: { id: 42, is_bot: false }, text: ADDR_1 },
+    }, env, deps);
+    const outText = sent.at(-1).text;
+    assert.equal(presaleCalls, 2);
+    assert.match(outText, /预售理财：个人 300 U ｜ 伞下 500 U ｜ 大区 500 U ｜ 小区 0 U/);
+    assert.match(outText, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 2,500 U/);
+    assert.doesNotMatch(outText, /private-vault/);
+
+    // Sanity check: appendPresaleToCard leaves text intact if no entry
+    const unchanged = await appendPresaleToCard(env, ADDR_2, "base text", {
+      fetchImpl: async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
+    });
+    assert.equal(unchanged, "base text");
+  } finally {
+    globalThis.fetch = origFetch;
+    clearPresaleCache();
+  }
+});
