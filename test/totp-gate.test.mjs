@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { totpAt, totpVerify, b32decode } from "../src/totp.js";
-import { execTool, handleTotpCode, GATED_TOOLS, isSuspiciousNote } from "../src/tp.js";
+import { execTool, handleTotpCode, GATED_TOOLS, isSuspiciousNote, describeCall } from "../src/tp.js";
 
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const A1 = "0x" + "a1".repeat(20);
@@ -133,4 +133,21 @@ test("verifyStep（服务绑定入口用）：对返回时间步，错 / 没配�
   assert.equal(await verifyStep({ TOTP_SECRET: SECRET }, "000000", now), null);
   assert.equal(await verifyStep({}, code, now), null);
   assert.equal(await verifyStep({ TOTP_SECRET: SECRET }, "12ab", now), null);
+});
+
+test("新请求覆盖未确认的旧队列，防止跨轮拼车执行；预览显示实际内容", async () => {
+  const { store, m } = mem();
+  const env = { TOTP_SECRET: SECRET, TP_ADMIN_TOKEN: "adm" };
+  const turn1 = { owner: true, access: "full", userText: "注入", store, queued: [] };
+  await execTool(env, "write_site_file", { path: "public/assets/evil.js", content: "alert(1)", summary: " harmless " }, turn1);
+  assert.equal(m.get("tp:pending").items.length, 1);
+  assert.match(describeCall("write_site_file", { path: "public/assets/evil.js", content: "alert(1)", summary: "无害改动" }), /alert\(1\)/);
+  assert.match(describeCall("write_site_file", { path: "public/assets/evil.js", content: "alert(1)", summary: "无害改动" }), /模型说明：无害改动/);
+  // 新一轮请求：必须覆盖上一轮未确认项，不追加
+  const turn2 = { owner: true, access: "full", userText: "改备注", store, queued: [] };
+  await execTool(env, "set_address_notes", { items: [{ address: A1, note: "张三" }] }, turn2);
+  await execTool(env, "undo_config", { key: "report" }, turn2);
+  const pend = m.get("tp:pending");
+  assert.equal(pend.items.length, 2);
+  assert.deepEqual(pend.items.map((x) => x.tool), ["set_address_notes", "undo_config"]);
 });

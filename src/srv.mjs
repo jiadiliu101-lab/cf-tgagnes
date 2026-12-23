@@ -11,6 +11,7 @@ export async function srvKey(prefix, token) {
 
 export function timingSafeStrEq(a, b) {
   const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b));
+  if (x.length === 0 || y.length === 0) return false;
   let acc = x.length ^ y.length;
   for (let i = 0; i < Math.max(x.length, y.length); i++) acc |= (x[i] || 0) ^ (y[i] || 0);
   return acc === 0;
@@ -72,7 +73,7 @@ export async function kvLoad(storage, body) {
 /**
  * Worker 入口：POST /srv/export、POST /srv/import。
  * 访问密钥 = sha256("tp-srv-v1:" + 本 Worker 的机器人 Token)，由 GitHub 工作流现算，不另外保存。
- * export: {op:"secrets"} 返回本 Worker 的全部字符串变量（只给工作流转给服务器，不打印）；{op:"kv-dump", after, limit}。
+ * export: {op:"secrets"} 返回本 Worker 的全部字符串变量（必须 SRV_ALLOW_EXPORT=1，常态关闭）；{op:"kv-dump", after, limit}（同样需 SRV_ALLOW_EXPORT=1）。
  * import: {op:"kv-load", entries}（必须 SRV_ALLOW_IMPORT=1，只有服务器上这样设）。
  */
 export async function handleSrv(request, env, { token, store }) {
@@ -83,6 +84,7 @@ export async function handleSrv(request, env, { token, store }) {
   const body = await request.json().catch(() => ({}));
   const out = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
   if (url.pathname === "/srv/export") {
+    if (String(env.SRV_ALLOW_EXPORT || "") !== "1") return out({ error: "export disabled" }, 403);
     if (body.op === "secrets") {
       const vals = {};
       for (const [k, v] of Object.entries(env)) if (typeof v === "string") vals[k] = v;

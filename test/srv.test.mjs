@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { _kvCodec, kvDump, kvLoad, srvGate, srvKey } from "../src/srv.mjs";
+import { _kvCodec, kvDump, kvLoad, srvGate, srvKey, handleSrv, timingSafeStrEq } from "../src/srv.mjs";
 import { parseCron, cronMatches } from "../server/bots/cron.mjs";
 
 function memStorage(init = {}) {
@@ -89,6 +89,20 @@ test("切回后服务器恢复但机器人已停下：Cloudflare 继续跑；人
 test("派生密钥稳定", async () => {
   assert.equal(await srvKey("tp-srv-v1:", "x"), await srvKey("tp-srv-v1:", "x"));
   assert.notEqual(await srvKey("tp-srv-v1:", "x"), await srvKey("tp-srv-v1:", "y"));
+});
+
+test("handleSrv：/srv/export 默认关闭；空密钥拒绝", async () => {
+  assert.equal(timingSafeStrEq("", ""), false);
+  const key = await srvKey("tp-srv-v1:", "tok");
+  const req = (op, k = key) => new Request("https://w.test/srv/export", { method: "POST", headers: { "x-srv-key": k }, body: JSON.stringify({ op }) });
+  const r1 = await handleSrv(req("secrets"), { SECRET_A: "s" }, { token: "tok", store: null });
+  assert.equal(r1.status, 403);
+  assert.deepEqual(await r1.json(), { error: "export disabled" });
+  const r2 = await handleSrv(req("secrets", ""), { SRV_ALLOW_EXPORT: "1", SECRET_A: "s" }, { token: "tok", store: null });
+  assert.equal(r2.status, 403);
+  const r3 = await handleSrv(req("secrets"), { SRV_ALLOW_EXPORT: "1", SECRET_A: "s" }, { token: "tok", store: null });
+  assert.equal(r3.status, 200);
+  assert.deepEqual(await r3.json(), { secrets: { SRV_ALLOW_EXPORT: "1", SECRET_A: "s" } });
 });
 
 test("cron 匹配和 Cloudflare 写法一致", () => {
