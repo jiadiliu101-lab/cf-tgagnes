@@ -31,8 +31,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 7561b56d30e5676bcb41c4ac059bcd55
       MEAL_TOKEN: ${{ secrets.MEAL_TG_BOT_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: 状态
@@ -63,7 +63,7 @@ jobs:
           [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::只能从 main 部署"; exit 1; }
           [ "$CONFIRM" = "上线" ] || { echo "::error::confirm 要填「上线」"; exit 1; }
           [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] || { echo "::error::只有仓库主人能部署"; exit 1; }
-          npx --yes wrangler@4 deploy --var "CODE_VERSION:${GITHUB_SHA}"
+          npx --yes wrangler@4.176.0 deploy --var "CODE_VERSION:${GITHUB_SHA}"
       - name: 部署后看 webhook 和排队（等 3 分钟）
         if: inputs.action == 'deploy'
         run: |

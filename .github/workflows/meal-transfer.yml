@@ -63,7 +63,7 @@ jobs:
             [ "$CONFIRM" = "换号" ] || { echo "::error::confirm 要填「换号」"; exit 1; }
             printf %s "$PLAN_ID" | grep -Eq '^[0-9a-f]{16}$' || { echo "::error::plan_id 要填 16 位清单编号"; exit 1; }
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: 生成清单
         if: inputs.action != 'undo'
         run: |
