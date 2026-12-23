@@ -556,7 +556,7 @@ export async function askGemini(env, userText, opts = {}) {
       if (ctx.actions.length || ctx.written.length || ctx.queued.length) break;
     } catch {
       last = { error: "network" };
-      if (ctx.actions.length || ctx.written.length) break;
+      if (ctx.actions.length || ctx.written.length || ctx.queued.length) break;
     }
   }
   return { error: last.timeout ? "timeout" : (last.error || "failed"), status: last.status, written: ctx.written, actions: ctx.actions, queued: ctx.queued };
@@ -568,12 +568,30 @@ const kvGet = async (store, key) => { const r = await store("/tpq/kv/get", { key
 const kvPut = (store, key, value) => store("/tpq/kv/put", { key, value });
 const kvDel = (store, key) => store("/tpq/kv/del", { key }).catch(() => {});
 
-function describeCall(name, args) {
+const clipOneLine = (s, n = 100) => {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n) + "…" : t;
+};
+
+export function describeCall(name, args = {}) {
   const bits = [name];
   if (args.path) bits.push(String(args.path).slice(0, 80));
   if (args.key) bits.push(String(args.key).slice(0, 40));
-  if (name === "set_address_notes") bits.push((Array.isArray(args.items) ? args.items.length : 0) + " 条备注");
-  if (args.summary) bits.push("：" + String(args.summary).slice(0, 80));
+  if (args.version != null) bits.push("版本 " + String(args.version).slice(0, 20));
+  if (name === "set_address_notes") {
+    const items = Array.isArray(args.items) ? args.items : [];
+    bits.push(items.length + " 条备注");
+    const preview = items.slice(0, 3).map((it) => `${sh(it?.address)}→${clipOneLine(it?.note, 30)}`).join("；");
+    if (preview) bits.push(`[${preview}${items.length > 3 ? "…" : ""}]`);
+  } else if (name === "write_site_file" && typeof args.content === "string") {
+    bits.push(`(${args.content.length} 字符: ${clipOneLine(args.content, 100)})`);
+  } else if (name === "edit_site_file" && Array.isArray(args.edits)) {
+    const e0 = args.edits[0] || {};
+    bits.push(`(${args.edits.length} 处修改: ${clipOneLine(e0.old ?? e0.find ?? "", 40)} → ${clipOneLine(e0.new ?? e0.replace ?? "", 40)})`);
+  } else if (typeof args.patch_json === "string") {
+    bits.push(`(${clipOneLine(args.patch_json, 100)})`);
+  }
+  if (args.summary) bits.push("（模型说明：" + clipOneLine(args.summary, 60) + "）");
   return bits.join(" ");
 }
 
@@ -581,19 +599,19 @@ async function queueForCode(env, name, args, ctx) {
   if (!ctx.owner) return { ok: false, errors: ["仅限机器人主人使用"] };
   if (!env.TOTP_SECRET) return { ok: false, errors: ["未配置验证码（TOTP_SECRET），所有写操作已禁用"] };
   if (!ctx.store) return { ok: false, errors: ["暂存不可用，所有写操作已禁用"] };
-  const cur = await kvGet(ctx.store, PEND_KEY);
-  const fresh = cur && Array.isArray(cur.items) && Date.now() - Number(cur.ts || 0) < PEND_TTL_MS;
-  const items = fresh ? cur.items : [];
-  if (items.length >= PEND_MAX_ITEMS) return { ok: false, errors: ["待确认的修改已满，请先回复验证码或等 5 分钟后重试"] };
-  items.push({ tool: name, args });
-  await kvPut(ctx.store, PEND_KEY, { ts: fresh ? cur.ts : Date.now(), request: String(ctx.userText || "").slice(0, 500), items });
+  // 只允许同一轮请求里的多次写操作合并暂存；新一轮请求一律覆盖旧队列，防止未确认的历史注入项被「拼车执行」。
+  if (!Array.isArray(ctx.pendingItems)) ctx.pendingItems = [];
+  if (ctx.pendingItems.length >= PEND_MAX_ITEMS) return { ok: false, errors: ["待确认的修改已满，请先回复验证码或等 5 分钟后重试"] };
+  ctx.pendingItems.push({ tool: name, args });
+  const ts = ctx.pendingTs || (ctx.pendingTs = Date.now());
+  await kvPut(ctx.store, PEND_KEY, { ts, request: String(ctx.userText || "").slice(0, 500), items: ctx.pendingItems });
   (ctx.queued ||= []).push(describeCall(name, args));
   return { ok: false, needCode: true, errors: ["已暂存，等主人回复谷歌验证器的 6 位验证码后才会执行。不要重试，不要向用户索要验证码，只告诉他这一步需要验证码。"] };
 }
 
 export function queuedNotice(queued) {
   if (!queued || !queued.length) return "";
-  return "⚠️ 以下修改还没有执行，需要谷歌验证器验证码：\n" + queued.map((q) => "- " + q).join("\n") + "\n请直接回复当前的 6 位验证码（5 分钟内有效）；不想改就不用回复。";
+  return "⚠️ 以下修改还没有执行，需要谷歌验证器验证码：\n" + queued.map((q) => "- " + q).join("\n") + "\n请直接回复当前的 6 位验证码，会一次性执行上面全部修改（5 分钟内有效；发新修改请求会覆盖本队列）；不想改就不用回复。";
 }
 
 function resultLines(ctx2) {

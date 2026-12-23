@@ -165,7 +165,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/webhook") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-      if (!safeEqual(got, env.WEBHOOK_SECRET || "")) {
+      if (!env.WEBHOOK_SECRET || !safeEqual(got, env.WEBHOOK_SECRET)) {
         return new Response("unauthorized", { status: 401 });
       }
       let update;
@@ -180,7 +180,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/webhook/gemini") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-      if (!safeEqual(got, env.WEBHOOK_SECRET_GEMINI || "")) {
+      if (!env.WEBHOOK_SECRET_GEMINI || !safeEqual(got, env.WEBHOOK_SECRET_GEMINI)) {
         return new Response("unauthorized", { status: 401 });
       }
       let update;
@@ -195,7 +195,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/webhook/host") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-      if (!safeEqual(got, env.WEBHOOK_SECRET_HOST || "")) {
+      if (!env.WEBHOOK_SECRET_HOST || !safeEqual(got, env.WEBHOOK_SECRET_HOST)) {
         return new Response("unauthorized", { status: 401 });
       }
       let update;
@@ -210,7 +210,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/webhook/nvidia") {
       const got = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-      if (!safeEqual(got, env.WEBHOOK_SECRET_NVIDIA || "")) {
+      if (!env.WEBHOOK_SECRET_NVIDIA || !safeEqual(got, env.WEBHOOK_SECRET_NVIDIA)) {
         return new Response("unauthorized", { status: 401 });
       }
       let update;
@@ -248,7 +248,7 @@ export default {
 
     if (request.method === "POST" && (url.pathname === "/relay/pull" || url.pathname === "/relay/result" || url.pathname === "/relay/register" || url.pathname === "/relay/mode")) {
       const got = request.headers.get("X-Relay-Secret") || "";
-      if (!safeEqual(got, env.RELAY_SECRET || "")) {
+      if (!env.RELAY_SECRET || !safeEqual(got, env.RELAY_SECRET)) {
         return new Response("unauthorized", { status: 401 });
       }
       let body;
@@ -2305,6 +2305,7 @@ function safeEqual(a, b) {
   const enc = new TextEncoder();
   const aa = enc.encode(String(a));
   const bb = enc.encode(String(b));
+  if (aa.byteLength === 0 || bb.byteLength === 0) return false;
   if (aa.byteLength !== bb.byteLength) {
     // Still compare to keep timing flatter for length mismatches of short strings.
     let acc = aa.byteLength ^ bb.byteLength;

@@ -104,8 +104,9 @@ const ops = {
     const buf = Buffer.from(String(a.tar_b64 || ""), "base64");
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     if (sha !== a.sha256) throw new Error("代码包校验值不对");
-    if (!/^[0-9A-Za-z._-]{4,80}$/.test(String(a.version || ""))) throw new Error("版本号格式不对");
-    const rel = path.join(BASE, "releases", a.version);
+    const ver = String(a.version || "");
+    if (!/^[0-9A-Za-z._-]{4,80}$/.test(ver) || ver.includes("..")) throw new Error("版本号格式不对");
+    const rel = path.join(BASE, "releases", ver);
     if (fs.existsSync(rel)) fs.rmSync(rel, { recursive: true, force: true });
     fs.mkdirSync(rel, { recursive: true });
     const tgz = path.join(rel, ".pkg.tgz");
@@ -147,13 +148,15 @@ const ops = {
     return { version: a.version, previous: prev, health, agentUpdated };
   },
   async rollback(a) {
-    const rel = path.join(BASE, "releases", String(a.version || ""));
-    if (!a.version || !fs.existsSync(path.join(rel, "host.mjs"))) throw new Error("没有这个版本");
+    const ver = String(a.version || "");
+    if (!/^[0-9A-Za-z._-]{4,80}$/.test(ver) || ver.includes("..")) throw new Error("版本号格式不对");
+    const rel = path.join(BASE, "releases", ver);
+    if (!fs.existsSync(path.join(rel, "host.mjs"))) throw new Error("没有这个版本");
     const tmpLink = path.join(BASE, "current.new");
     try { fs.unlinkSync(tmpLink); } catch {}
     fs.symlinkSync(rel, tmpLink);
     fs.renameSync(tmpLink, path.join(BASE, "current"));
-    return { version: a.version, health: await restartHost() };
+    return { version: ver, health: await restartHost() };
   },
   async secrets(a) {
     const f = path.join(ETC, "secrets.json");
