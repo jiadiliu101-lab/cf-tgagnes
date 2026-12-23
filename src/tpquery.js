@@ -23,7 +23,7 @@ import { loadSettings, handleSettingsDm, localText, withPrefix } from "./bot-set
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
 const ADDR_G = /0x[0-9a-fA-F]{40}/g;
 const ADDR_FULL = /^0x[0-9a-fA-F]{40}$/;
-export const MAX_ROOTS = 20;
+export const MAX_ROOTS = 30;
 
 /** 读出授权里的根地址列表。兼容只有 legacy g.root 的旧记录。 */
 export function grantRoots(g) {
@@ -147,7 +147,7 @@ export const AGNES_DM_HELP =
   "开发、服务器、实盘相关命令已从 Agnes 移除，请用 @Nvidia_0bot。";
 
 export const GRANT_HELP =
-  "群授权（仅 @TT996_bot 私聊，必须带群ID；一个群最多 20 个根地址）：\n" +
+  "群授权（仅 @TT996_bot 私聊，必须带群ID；一个群最多 30 个根地址）：\n" +
   "  /groups  查看已知群（群名、群ID、已绑的全部根地址）\n" +
   "  /grant 群ID或@群用户名 0x根地址 [更多根地址] [备注]  授权并绑定（已授权则追加）\n" +
   "  /bind 群ID或@群用户名 0x根地址 [更多根地址]  追加根地址\n" +

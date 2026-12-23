@@ -545,7 +545,7 @@ test("grantRoots migrates legacy g.root and caps at MAX_ROOTS", () => {
   assert.deepEqual(grantRoots({ root: A[3] }), [A[3]]);
   assert.deepEqual(grantRoots({ root: A[3], roots: [A[3], A[5]] }), [A[3], A[5]]);
   assert.deepEqual(grantRoots({ roots: [A[5], A[5], "bad", A[1]] }), [A[5], A[1]]);
-  const many = Array.from({ length: 25 }, (_, i) => h(0xc000 + i));
+  const many = Array.from({ length: 35 }, (_, i) => h(0xc000 + i));
   assert.equal(grantRoots({ roots: many }).length, MAX_ROOTS);
   const n = normalizeGrant({ chatId: GID, title: "t", root: A[3].toUpperCase(), at: 1 });
   assert.deepEqual(n.roots, [A[3]]);
@@ -570,7 +570,7 @@ test("grantStore get/list migrates legacy single-root grants", async () => {
   assert.deepEqual(listed.grants[0].roots, [A[3]]);
 });
 
-test("bind adds roots, unbind removes, cap 20, lookup uses nearest, outside all refused", async () => {
+test("bind adds roots, unbind removes, cap 30, lookup uses nearest, outside all refused", async () => {
   clearCutsCache();
   const d = mkDeps();
   // migrate-style start: grant one root
@@ -656,21 +656,23 @@ test("bind adds roots, unbind removes, cap 20, lookup uses nearest, outside all 
   assert.match(d.sent.at(-1).text, /授权一并撤销/);
   assert.equal((await d.store("/tpq/grant/get", { chatId: GID })).grant, null);
 
-  // cap: first root + 19 more = 20; 21st refused
-  await handleGrantAdmin(env, "/grant " + GID + " " + A[0], d);
-  const extra = A.slice(1, 21); // A[1]..A[20] = 20 addrs, only 19 slots
+  // cap: first root + 29 more = 30; 31st refused
+  const capAddrs = Array.from({ length: 31 }, (_, i) => h(0xc000 + i));
+  capAddrs.forEach((a) => { recs[a] = { address: a, referrer: null, uplines: [], teamCount: 0 }; });
+  await handleGrantAdmin(env, "/grant " + GID + " " + capAddrs[0], d);
+  const extra = capAddrs.slice(1, 31); // 30 addrs, only 29 slots
   d.sent.length = 0;
   await handleGrantAdmin(env, "/bind " + GID + " " + extra.join(" "), d);
-  assert.match(d.sent.at(-1).text, /已达上限 20/);
+  assert.match(d.sent.at(-1).text, /已达上限 30/);
   g = (await d.store("/tpq/grant/get", { chatId: GID })).grant;
-  assert.equal(g.roots.length, 20);
-  assert.deepEqual(g.roots, [A[0], ...A.slice(1, 20)]);
-  assert.ok(!g.roots.includes(A[20]));
+  assert.equal(g.roots.length, 30);
+  assert.deepEqual(g.roots, capAddrs.slice(0, 30));
+  assert.ok(!g.roots.includes(capAddrs[30]));
   // already at cap, bind another
   d.sent.length = 0;
-  await handleGrantAdmin(env, "/bind " + GID + " " + A[20], d);
-  assert.match(d.sent.at(-1).text, /已达上限 20/);
-  assert.equal((await d.store("/tpq/grant/get", { chatId: GID })).grant.roots.length, 20);
+  await handleGrantAdmin(env, "/bind " + GID + " " + capAddrs[30], d);
+  assert.match(d.sent.at(-1).text, /已达上限 30/);
+  assert.equal((await d.store("/tpq/grant/get", { chatId: GID })).grant.roots.length, 30);
 
   // /rebind still replaces all
   await handleGrantAdmin(env, "/rebind " + GID + " " + A[3], d);
