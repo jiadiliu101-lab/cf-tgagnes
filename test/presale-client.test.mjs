@@ -4,6 +4,7 @@ import {
   clearPresaleCache,
   presaleConfig,
   fetchPresaleBundle,
+  buildRegionsSpine,
   presaleForAddress,
   appendPresaleLines,
   appendPresaleToCard,
@@ -111,6 +112,51 @@ test("appendPresaleLines adds presale breakdown and combined totals cleanly", ()
   assert.match(out, /今日预售理财：300 U（1 笔）/);
   assert.match(out, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 3,400 U/);
   assert.doesNotMatch(out, /private-vault/);
+});
+
+test("level-1 spine address replies with INDEPENDENT presale ONLY (never raw umbrella)", () => {
+  const L1_TOP = "0x5555555555555555555555555555555555555555";
+  const L1_NEXT = "0x6666666666666666666666666666666666666666";
+  const L2_ADDR = "0x7777777777777777777777777777777777777777";
+  const spine = buildRegionsSpine({
+    rows: [
+      { id: 1, addressLc: L1_TOP, nextId: 2, nextUnder: true, segmentId: "tp" },
+      { id: 2, addressLc: L1_NEXT, nextId: null, nextUnder: false, segmentId: "tp" },
+    ],
+  });
+  const bundle = {
+    byAddress: {
+      [L1_TOP]: { personal: 100, team: 900, line: 1000, bigArea: 700, smallArea: 200, todayPersonal: 0, todayOrders: 0, orders: 1 },
+      [L1_NEXT]: { personal: 200, team: 400, line: 600, bigArea: 400, smallArea: 0, todayPersonal: 0, todayOrders: 0, orders: 1 },
+      [L2_ADDR]: { personal: 50, team: 250, line: 300, bigArea: 200, smallArea: 50, todayPersonal: 0, todayOrders: 0, orders: 1 },
+    },
+  };
+
+  // L1_TOP: ownLine 1000 - nextLine 600 = indepLine 400 (personal 100 + indepTeam 300)
+  const eTop = presaleForAddress(bundle, L1_TOP, { spine });
+  assert.equal(eTop.isLevel1, true);
+  assert.equal(eTop.indepLine, 400);
+  assert.equal(eTop.indepTeam, 300);
+
+  const card = `地址：${L1_TOP}\n个人入金：合计 1,000 U（1000U股东 1,000 + 认购 0）\n伞下入金：合计 5,000 U（1000U股东 5,000 + 认购 0）`;
+  const topOut = appendPresaleLines(card, eTop);
+  assert.match(topOut, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
+  assert.doesNotMatch(topOut, /大区|小区|伞下 900|总业绩（含预售理财）/);
+
+  // Fail closed when spine missing and note is level-1
+  assert.equal(presaleForAddress(bundle, L1_TOP, { spine: null, note: "张三" }), null);
+
+  // Non-level-1 (L2/unlabelled) still replies with normal umbrella presale
+  const eL2 = presaleForAddress(bundle, L2_ADDR, { spine, note: "二级（张三）：李四" });
+  assert.equal(eL2.isLevel1, false);
+  assert.equal(eL2.team, 250);
+  const l2Out = appendPresaleLines(card, eL2);
+  assert.match(l2Out, /预售理财：个人 50 U ｜ 伞下 250 U ｜ 大区 200 U ｜ 小区 50 U/);
+
+  // formatAddress in tp.js also respects isLevel1
+  const tpL1 = formatAddress({ address: L1_TOP, personalUsdt: 1000, teamUsdt: 5000 }, "张三", eTop);
+  assert.match(tpL1, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
+  assert.doesNotMatch(tpL1, /大区|小区|总业绩（含预售理财）/);
 });
 
 test("tp.js formatSummary, formatAddress, and execTool include presale when configured and stay identical when unset", async () => {
