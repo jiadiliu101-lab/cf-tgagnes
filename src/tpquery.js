@@ -5,7 +5,7 @@
  *        若多个根都覆盖该地址，用最近的那一个。查询范围是已绑定根的伞下（任意深度），但碰到伞下的一级备注地址就切断：
  *        该一级地址本身及其伞下都查不到（二级/三级备注不切断；与根备注相同的不切断）。
  *        绑在较下层的根，只能查该根自己的伞下，不能往上查。
- *  - 授权管理：仅主人在 @TT996_bot 私聊用 /grant /bind /unbind /rebind /revoke /grants /groups（必须带群ID）。
+ *  - 授权管理：仅主人在 @TT996_bot 私聊用 /grant /bind /unbind /rebind /bindall /unbindall /revoke /grants /groups（必须带群ID）。/bindall 开通的群全查不限范围。
  *        @Chat_061bot 不再处理这些命令。
  *  - 未授权群：不回复任何查询；被拉进来或首次见到时私信主人群名和群ID。
  *  - 私聊：只有主人（from.id == ALLOWED_CHAT_ID）可查任意地址、管理授权；其他人保持沉默。
@@ -44,10 +44,15 @@ export function grantRoots(g) {
 export function normalizeGrant(g) {
   if (!g) return null;
   const roots = grantRoots(g);
-  if (!roots.length) return null;
+  const all = g.all === true;
+  if (!roots.length && !all) return null;
   const chatId = String(g.chatId || "");
-  return { ...g, chatId, roots, root: roots[0] };
+  const out = { ...g, chatId, roots, root: roots[0] || null };
+  if (all) out.all = true; else delete out.all;
+  return out;
 }
+
+export function isAllGrant(g) { return !!(g && g.all === true); }
 
 /** 从参数里连续取出 0x 地址，其余当作备注。 */
 export function parseRootArgs(args) {
@@ -64,8 +69,9 @@ export function parseRootArgs(args) {
   return { addrs, note };
 }
 
-function formatRootsList(roots) {
+function formatRootsList(roots, all = false) {
   const rs = grantRoots({ roots });
+  if (all) return "全查（不限范围）" + (rs.length ? "\n   " + (rs.length === 1 ? "根地址 " + rs[0] : "根地址 " + rs.length + " 个\n   " + rs.join("\n   ")) : "");
   if (!rs.length) return "未绑定根地址";
   if (rs.length === 1) return "根地址 " + rs[0];
   return "根地址 " + rs.length + " 个\n   " + rs.join("\n   ");
@@ -132,6 +138,8 @@ export const AGNES_DM_HELP =
   "/bind 群ID 0x根地址 [更多根地址]  给群追加根地址；不带参数会列出群，再回复「序号 0x根地址」\n" +
   "/unbind 群ID 0x根地址  解绑其中一个根地址（解绑最后一个会同时撤销授权）\n" +
   "/rebind 群ID 0x新根地址 [更多根地址]  改绑，用新的根地址列表替换全部\n" +
+  "/bindall 群ID  开通全查（群里可查任意地址，不限范围）\n" +
+  "/unbindall 群ID  关闭全查（恢复按根地址范围）\n" +
   "/revoke 群ID [退群]  撤销授权（加「退群」让 Agnes 同时退出）\n" +
   "/grants  查看全部授权（含全部根地址）\n" +
   "群ID：把 @TT996_bot 拉进群后，会私信你群名和群ID；也可用 /groups 查看。\n" +
@@ -153,6 +161,8 @@ export const GRANT_HELP =
   "  /bind 群ID或@群用户名 0x根地址 [更多根地址]  追加根地址\n" +
   "  /unbind 群ID或@群用户名 0x根地址 [更多根地址]  解绑指定根地址\n" +
   "  /rebind 群ID或@群用户名 0x新根地址 [更多根地址]  用新列表替换全部根地址\n" +
+  "  /bindall 群ID或@群用户名  开通全查（不限范围）\n" +
+  "  /unbindall 群ID或@群用户名  关闭全查\n" +
   "  /revoke 群ID或@群用户名 [退群]\n" +
   "  /grants  查看全部授权\n" +
   "群ID：把 @TT996_bot 拉进群后，会私信你群名和群ID；也可发 /groups。";
@@ -677,7 +687,7 @@ export async function grantStore(storage, path, body) {
   if (path === "/tpq/grant/get") {
     const raw = (await storage.get(gKey(body.chatId))) || null;
     const g = normalizeGrant(raw);
-    if (g && raw && (!Array.isArray(raw.roots) || raw.root !== g.root || String((raw.roots || []).join(",")) !== g.roots.join(","))) {
+    if (g && raw && (!Array.isArray(raw.roots) || (raw.root || null) !== g.root || raw.all !== g.all || String((raw.roots || []).join(",")) !== g.roots.join(","))) {
       await storage.put(gKey(g.chatId), g);
     }
     return { grant: g };
@@ -699,7 +709,7 @@ export async function grantStore(storage, path, body) {
     for (const raw of m.values()) {
       const g = normalizeGrant(raw);
       if (!g) continue;
-      if (raw && (!Array.isArray(raw.roots) || raw.root !== g.root || String((raw.roots || []).join(",")) !== g.roots.join(","))) {
+      if (raw && (!Array.isArray(raw.roots) || (raw.root || null) !== g.root || raw.all !== g.all || String((raw.roots || []).join(",")) !== g.roots.join(","))) {
         await storage.put(gKey(g.chatId), g);
       }
       grants.push(g);
@@ -944,7 +954,7 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
           const sn = seen.find((x) => String(x.chatId) === id) || {};
           const g = by.get(id);
           const rs = g ? grantRoots(g) : [];
-          const bound = !rs.length ? "\n   未绑定" : (rs.length === 1 ? "\n   已绑定 " + rs[0] : "\n   已绑定 " + rs.length + " 个\n   " + rs.join("\n   "));
+          const bound = g && isAllGrant(g) ? "\n   全查（不限范围）" + (rs.length ? "，已绑定 " + rs.length + " 个根地址" : "") : (!rs.length ? "\n   未绑定" : (rs.length === 1 ? "\n   已绑定 " + rs[0] : "\n   已绑定 " + rs.length + " 个\n   " + rs.join("\n   ")));
           return (i + 1) + ". " + ((g && g.title) || sn.title || "(无群名)") + "  " + id + bound;
         });
         await say("🔗 绑定群根地址（可一次写多个）\n" + rows.join("\n") + "\n\n请直接回复：序号 0x根地址 [更多根地址] [备注]\n例如：1 0x1234…（追加根地址；改绑请用 /rebind，解绑请用 /unbind）");
@@ -1084,7 +1094,7 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
   if (aiEnabledFor(env, isOwner(msg, env), cfg.aiMode) && isAddressedToBot(msg, await getBotIdentity(env, deps))) {
     const pr = await periodForAddrMsg(deps, qtext).catch(() => null);
     if (pr) {
-      const res = await remotePeriod(env, { addr: q.addr, from: pr.from, to: pr.to, roots: grantRoots(g) });
+      const res = await remotePeriod(env, isAllGrant(g) ? { addr: q.addr, from: pr.from, to: pr.to } : { addr: q.addr, from: pr.from, to: pr.to, roots: grantRoots(g) });
       if (res && res.scope === false) {
         // 不在本群范围：只回一句「不在范围」，不给任何数字
         await deps.tg("sendMessage", { chat_id: chatId, text: S.noPerm, reply_to_message_id: msg.message_id, allow_sending_without_reply: true });
@@ -1098,13 +1108,18 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
     }
   }
   let out;
-  // 先交给自己的服务器算（不受 50 个子请求限制）；不可用时退回本地。
-  out = await remoteQuery(env, { mode: "group", addr: q.addr, roots: grantRoots(g), S });
-  if (!out) {
-    try {
-      const root = await pickQueryRoot(env, q.addr, grantRoots(g));
-      out = root ? await scopedQuery(env, q.addr, root, S) : S.noPerm;
-    } catch { out = S.failed; }
+  // 先交给自己的服务器算（不受 50 个子请求限制）；不可用时退回本地。全查群走 owner 模式不限范围。
+  if (isAllGrant(g)) {
+    out = await remoteQuery(env, { mode: "owner", addr: q.addr });
+    if (!out) { try { out = await ownerQuery(env, q.addr); } catch { out = S.failed; } }
+  } else {
+    out = await remoteQuery(env, { mode: "group", addr: q.addr, roots: grantRoots(g), S });
+    if (!out) {
+      try {
+        const root = await pickQueryRoot(env, q.addr, grantRoots(g));
+        out = root ? await scopedQuery(env, q.addr, root, S) : S.noPerm;
+      } catch { out = S.failed; }
+    }
   }
   await deps.tg("sendMessage", { chat_id: chatId, text: out, reply_to_message_id: msg.message_id, allow_sending_without_reply: true, disable_web_page_preview: true });
   return out === S.noPerm ? "group:no-perm" : "group:answered";
@@ -1114,6 +1129,7 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
 
 
 async function formatRootsCuts(env, g) {
+  if (isAllGrant(g)) return "";
   const rs = grantRoots(g);
   if (!rs.length) return "";
   if (rs.length > 3) return "\n   （根地址较多，不逐个列标签范围）"; // 每个根都要追上级链，会超过子请求上限
@@ -1130,7 +1146,7 @@ async function formatRootsCuts(env, g) {
 }
 
 export function parseGrantCmd(text) {
-  const m = String(text || "").trim().match(/^\/(grant|revoke|grants|rebind|groups|bind|unbind)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
+  const m = String(text || "").trim().match(/^\/(grant|revoke|grants|rebind|groups|bindall|unbindall|bind|unbind)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/i);
   if (!m) return null;
   const args = (m[2] || "").trim().split(/\s+/).filter(Boolean);
   return { name: m[1].toLowerCase(), args };
@@ -1179,13 +1195,13 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     for (const [i, r] of rows.entries()) {
       let line = (i + 1) + ". " + (r.title || "(无群名)") + "  ID " + r.id + (r.username ? "  @" + r.username : "") + (r.left ? "（已退出）" : "");
       if (r.grant) {
-        line += "\n   已授权  " + formatRootsList(grantRoots(r.grant)) + (r.grant.note ? "\n   备注 " + r.grant.note : "");
+        line += "\n   已授权  " + formatRootsList(grantRoots(r.grant), isAllGrant(r.grant)) + (r.grant.note ? "\n   备注 " + r.grant.note : "");
         const n = grantRoots(r.grant).length;
-        if (n <= 3 && n <= cutBudget) { cutBudget -= n; line += await formatRootsCuts(env, r.grant); }
+        if (!isAllGrant(r.grant) && n <= 3 && n <= cutBudget) { cutBudget -= n; line += await formatRootsCuts(env, r.grant); }
       } else line += "\n   未授权";
       lines.push(line);
     }
-    await deps.reply("已知的群（" + rows.length + "）：\n" + lines.join("\n") + "\n\n授权请用：/grant 群ID 0x根地址\n追加根地址：/bind 群ID 0x根地址\n解绑：/unbind 群ID 0x根地址");
+    await deps.reply("已知的群（" + rows.length + "）：\n" + lines.join("\n") + "\n\n授权请用：/grant 群ID 0x根地址\n追加根地址：/bind 群ID 0x根地址\n解绑：/unbind 群ID 0x根地址\n全查：/bindall 群ID，关闭：/unbindall 群ID");
     return true;
   }
 
@@ -1195,7 +1211,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     const lines = [];
     for (const [i, g] of list.entries()) {
       const extra = await formatRootsCuts(env, g);
-      lines.push(`${i + 1}. ${g.title || "(无群名)"}  ID ${g.chatId}\n   ${formatRootsList(grantRoots(g))}${g.note ? "\n   备注 " + g.note : ""}${extra}\n   授权于 北京 ${bj(Math.floor((g.at || 0) / 1000))}`);
+      lines.push(`${i + 1}. ${g.title || "(无群名)"}  ID ${g.chatId}\n   ${formatRootsList(grantRoots(g), isAllGrant(g))}${g.note ? "\n   备注 " + g.note : ""}${extra}\n   授权于 北京 ${bj(Math.floor((g.at || 0) / 1000))}`);
     }
     await deps.reply("已授权的群（" + list.length + "）：\n" + lines.join("\n"));
     return true;
@@ -1218,6 +1234,31 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     return true;
   }
 
+  if (name === "bindall" || name === "unbindall") {
+    const old = (await deps.store("/tpq/grant/get", { chatId: grp.id })).grant;
+    if (name === "unbindall") {
+      if (!old || !isAllGrant(old)) { await deps.reply("这个群没有开通全查：" + (grp.title || (old && old.title) || "") + " " + grp.id); return true; }
+      const roots = grantRoots(old);
+      if (!roots.length) {
+        await deps.store("/tpq/grant/del", { chatId: grp.id });
+        await deps.reply("已关闭全查，该群无根地址，授权一并撤销：" + (grp.title || old.title || "(群名未知)") + " " + grp.id);
+        return true;
+      }
+      const grant = { ...old, chatId: grp.id, title: grp.title || old.title || "", roots, root: roots[0] };
+      delete grant.all;
+      const w = await deps.store("/tpq/grant/put", { grant });
+      if (!w.ok) { await deps.reply("保存失败。"); return true; }
+      await deps.reply("已关闭全查，恢复按根地址范围：" + (grant.title || "(群名未知)") + " " + grp.id + "\n" + formatRootsList(roots));
+      return true;
+    }
+    const roots = old ? grantRoots(old) : [];
+    const grant = { ...(old || {}), chatId: grp.id, title: grp.title || (old && old.title) || "", roots, root: roots[0] || null, all: true, note: (old && old.note) || "", by: ownerId(env), at: (old && old.at) || Date.now() };
+    const w = await deps.store("/tpq/grant/put", { grant });
+    if (!w.ok) { await deps.reply("保存失败。"); return true; }
+    await deps.reply("已开通全查（群里可查任意地址，不限范围）：" + (grant.title || "(群名未知)") + " " + grp.id + "\n" + formatRootsList(roots, true) + "\n关闭全查：/unbindall " + grp.id + (grp.reachable ? "" : "\n注意：Agnes 现在读不到这个群（可能还没被拉进去）。拉进去后就能直接查询。"));
+    return true;
+  }
+
   if (name === "unbind") {
     const { addrs } = parseRootArgs(rest);
     if (!addrs.length) { await deps.reply("用法：/unbind 群ID 0x根地址 [更多根地址]"); return true; }
@@ -1230,6 +1271,13 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     const next = cur.filter((a) => !drop.has(a));
     if (!removed.length) {
       await deps.reply("这些地址不是本群的根地址：\n" + addrs.join("\n"));
+      return true;
+    }
+    if (!next.length && isAllGrant(old)) {
+      const grant = { ...old, chatId: grp.id, title: grp.title || old.title || "", roots: [], root: null, all: true, by: ownerId(env), at: old.at || Date.now() };
+      const w = await deps.store("/tpq/grant/put", { grant });
+      if (!w.ok) { await deps.reply("保存失败。"); return true; }
+      await deps.reply("已解绑全部根地址，全查仍开通：" + (grant.title || "(群名未知)") + " " + grp.id + "\n解绑 " + removed.join("\n"));
       return true;
     }
     if (!next.length) {
@@ -1247,7 +1295,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     await deps.reply(
       "已解绑：" + (grant.title || "(群名未知)") + " " + grp.id + "\n" +
       "解绑 " + removed.join("\n") + "\n" +
-      formatRootsList(next) +
+      formatRootsList(next, isAllGrant(old)) +
       (missing.length ? "\n本来就不是根地址：" + missing.join(" ") : ""),
     );
     return true;
@@ -1309,7 +1357,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
         const w = await deps.store("/tpq/grant/put", { grant });
         if (!w.ok) { await deps.reply("保存失败。"); return true; }
         await deps.reply(
-          "已更新备注：" + (grant.title || "(群名未知)") + " " + grp.id + "\n备注 " + grant.note + "\n" + formatRootsList(cur) +
+          "已更新备注：" + (grant.title || "(群名未知)") + " " + grp.id + "\n备注 " + grant.note + "\n" + formatRootsList(cur, isAllGrant(old)) +
           (already.length ? "\n已经是根地址：" + already.join(" ") : "") +
           (missing.length ? "\n数据里找不到：" + missing.join(" ") : "") +
           (skippedCap.length ? "\n已达上限 " + MAX_ROOTS + " 个，未添加：" + skippedCap.join(" ") : ""),
@@ -1318,7 +1366,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
       }
       await deps.reply(
         "没有新增根地址：" + (old.title || grp.title || "(群名未知)") + " " + grp.id + "\n" +
-        formatRootsList(cur) +
+        formatRootsList(cur, isAllGrant(old)) +
         (already.length ? "\n已经是根地址：" + already.join(" ") : "") +
         (missing.length ? "\n数据里找不到：" + missing.join(" ") : "") +
         (skippedCap.length ? "\n已达上限 " + MAX_ROOTS + " 个，未添加：" + skippedCap.join(" ") : ""),
@@ -1329,6 +1377,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
 
   const note = noteArg ? noteArg.slice(0, 60) : ((old && old.note) || "");
   const grant = {
+    ...(old || {}),
     chatId: grp.id,
     title: grp.title || (old && old.title) || "",
     roots: next,
@@ -1337,6 +1386,7 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
     by: ownerId(env),
     at: name === "rebind" ? Date.now() : ((old && old.at) || Date.now()),
   };
+  if (!(old && isAllGrant(old))) delete grant.all;
   const w = await deps.store("/tpq/grant/put", { grant });
   if (!w.ok) { await deps.reply("保存失败。"); return true; }
   const recOf = (a) => (checked.find((x) => x.addr === a) || {}).rec;
@@ -1347,8 +1397,8 @@ export async function handleGrantAdmin(env, text, deps, ctx = {}) {
   const verb = name === "rebind" ? "已改绑" : (old ? "已添加根地址" : "已授权");
   await deps.reply(
     verb + "：" + (grant.title || "(群名未知)") + " " + grp.id + "\n" +
-    (name === "rebind" ? (cur.length ? "原" + formatRootsList(cur) + "\n现" : "") + formatRootsList(next) + (detail ? "\n" + detail : "")
-      : (detail ? detail + "\n" : "") + formatRootsList(next)) +
+    (name === "rebind" ? (cur.length ? "原" + formatRootsList(cur, isAllGrant(old)) + "\n现" : "") + formatRootsList(next, isAllGrant(old)) + (detail ? "\n" + detail : "")
+      : (detail ? detail + "\n" : "") + formatRootsList(next, !!(old && isAllGrant(old)))) +
     (already.length ? "\n已经是根地址：" + already.join(" ") : "") +
     (missing.length ? "\n数据里找不到、未添加：" + missing.join(" ") : "") +
     (skippedCap.length ? "\n已达上限 " + MAX_ROOTS + " 个，未添加：" + skippedCap.join(" ") : "") +
