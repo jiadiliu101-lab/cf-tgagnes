@@ -14,7 +14,8 @@ export function clearPresaleCache() {
 }
 
 export function presaleConfig(env) {
-  const url = String((env && env.PRESALE_SOURCE_URL) || "").trim().replace(/\/+$/, "");
+  let url = String((env && env.PRESALE_SOURCE_URL) || "").trim();
+  while (url.endsWith("/")) url = url.slice(0, -1);
   const token = String((env && env.PRESALE_SOURCE_TOKEN) || "").trim();
   if (!/^https:\/\//.test(url) || !token) return null;
   return { url, token };
