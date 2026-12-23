@@ -110,8 +110,7 @@ test("appendPresaleLines adds presale breakdown and combined totals cleanly", ()
   });
   assert.match(out, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
   assert.match(out, /今日预售理财：300 U（1 笔）/);
-  assert.match(out, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 3,400 U/);
-  assert.doesNotMatch(out, /private-vault/);
+  assert.doesNotMatch(out, /总业绩（含预售理财）|private-vault/);
 });
 
 test("level-1 spine address replies with INDEPENDENT presale ONLY (never raw umbrella)", () => {
@@ -175,19 +174,19 @@ test("tp.js formatSummary, formatAddress, and execTool include presale when conf
   const plainSum = formatSummary(baseSummary);
   assert.doesNotMatch(plainSum, /预售理财/);
   const withSum = formatSummary(baseSummary, { summary: { totalUsd: 6100, totalOrders: 37, uniqueAddresses: 29, todayUsd: 300, todayOrders: 2 } });
-  assert.match(withSum, /总业绩：16,100 USDT（认购 4,000 \+ 绑定合约入金 6,000 \+ 预售理财 6,100）/);
-  assert.match(withSum, /预售理财：37 笔 \/ 29 个地址（今日 2 笔 \/ 300 USDT）/);
-  assert.match(withSum, /新增业绩 800 USDT（认购 500 \+ 1000U 0 \+ 预售理财 300）/);
+  assert.match(withSum, /总业绩：10,000 USDT（认购 4,000 \+ 绑定合约入金 6,000）/);
+  assert.match(withSum, /预售理财（单独统计）：6,100 USDT（37 笔 \/ 29 个地址；今日 2 笔 \/ 300 USDT）/);
+  assert.match(withSum, /新增业绩 500 USDT（认购 500 \+ 1000U 0）/);
 
   const addrText = formatAddress({ address: ADDR_1, personalUsdt: 1000, personalSubUsdt: 0, personalNodeUsdt: 1000, teamUsdt: 2000 }, "测试", { personal: 300, team: 900, line: 1200, bigArea: 600, smallArea: 300 });
   assert.match(addrText, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
-  assert.match(addrText, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 2,900 U/);
+  assert.doesNotMatch(addrText, /总业绩（含预售理财）/);
 
   // execTool get_presale_summary fails closed when unset
   const noCfg = await execTool({}, "get_presale_summary", {});
   assert.ok(noCfg.error);
 
-  // execTool get_summary merges presale when configured
+  // execTool get_summary keeps presale separate (does NOT merge into on-chain totals)
   clearPresaleCache();
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -204,8 +203,9 @@ test("tp.js formatSummary, formatAddress, and execTool include presale when conf
       "get_summary",
       {}
     );
-    assert.equal(res.totalWithPresaleUsdt, 16100);
-    assert.equal(res.todayWithPresaleUsdt, 800);
+    assert.equal(res.totalUsdt, 10000);
+    assert.equal(res.totalWithPresaleUsdt, undefined);
+    assert.equal(res.todayWithPresaleUsdt, undefined);
     assert.equal(res.presale.totalUsd, 6100);
   } finally {
     globalThis.fetch = origFetch;
@@ -275,15 +275,14 @@ test("handleAgnesQueryUpdate appends presale on authorized card and NEVER calls 
     }, env, deps);
     assert.equal(presaleCalls, 0);
 
-    // In-scope appends presale and combined total
+    // In-scope appends standalone presale (NOT merged into on-chain total)
     await handleAgnesQueryUpdate({
       message: { message_id: 2, chat: { id: Number(GID), type: "supergroup" }, from: { id: 42, is_bot: false }, text: ADDR_1 },
     }, env, deps);
     const outText = sent.at(-1).text;
     assert.equal(presaleCalls, 2);
     assert.match(outText, /预售理财：个人 300 U ｜ 伞下 500 U ｜ 大区 500 U ｜ 小区 0 U/);
-    assert.match(outText, /总业绩（含预售理财）：个人 1,300 U ｜ 伞下 2,500 U/);
-    assert.doesNotMatch(outText, /private-vault/);
+    assert.doesNotMatch(outText, /总业绩（含预售理财）|private-vault/);
 
     // Sanity check: appendPresaleToCard leaves text intact if no entry
     const unchanged = await appendPresaleToCard(env, ADDR_2, "base text", {

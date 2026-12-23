@@ -330,19 +330,9 @@ export async function resolvePresaleForAddress(env, addr, opts = {}) {
 }
 
 /**
- * Extracts "个人入金：合计 X U" / "伞下入金：合计 Y U" from rendered card text (works for both local & remote cards).
- */
-function parseCardTotal(text, re) {
-  const m = String(text || "").match(re);
-  if (!m) return null;
-  const n = Number(String(m[1]).replace(/,/g, ""));
-  return Number.isFinite(n) ? n : null;
-}
-
-/**
  * Pure formatter:
  * - Level-1 address (entry.isLevel1 === true): prints INDEPENDENT presale ONLY (never raw umbrella).
- * - Other addresses: prints umbrella presale + combined total.
+ * - Other addresses: prints standalone umbrella presale (NEVER merged into on-chain totals).
  */
 export function appendPresaleLines(text, entry, { isZh = true } = {}) {
   if (!text || !entry) return text;
@@ -376,14 +366,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     if (entry.todayPersonal > 0) {
       extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
     }
-    const basePersonal = parseCardTotal(text, /个人入金[：:]\s*合计\s*([\d.,]+)\s*U/);
-    const baseTeam = parseCardTotal(text, /伞下入金[：:]\s*合计\s*([\d.,]+)\s*U/);
-    if (basePersonal != null || baseTeam != null) {
-      const parts = [];
-      if (basePersonal != null) parts.push(`个人 ${fmtU(basePersonal + entry.personal)} U`);
-      if (baseTeam != null) parts.push(`伞下 ${fmtU(baseTeam + entry.team)} U`);
-      extra.push(`总业绩（含预售理财）：${parts.join(" ｜ ")}`);
-    }
   } else {
     let line = `Presale: Personal ${fmtU(entry.personal)} U | Team ${fmtU(entry.team)} U`;
     if (entry.bigArea > 0 || entry.smallArea > 0) {
@@ -392,14 +374,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     extra.push(line);
     if (entry.todayPersonal > 0) {
       extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
-    }
-    const basePersonal = parseCardTotal(text, /Personal deposit[：:]\s*Total\s*([\d.,]+)\s*U/i);
-    const baseTeam = parseCardTotal(text, /Team deposit[：:]\s*Total\s*([\d.,]+)\s*U/i);
-    if (basePersonal != null || baseTeam != null) {
-      const parts = [];
-      if (basePersonal != null) parts.push(`Personal ${fmtU(basePersonal + entry.personal)} U`);
-      if (baseTeam != null) parts.push(`Team ${fmtU(baseTeam + entry.team)} U`);
-      extra.push(`Total (incl. presale): ${parts.join(" | ")}`);
     }
   }
 
