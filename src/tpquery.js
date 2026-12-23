@@ -18,6 +18,7 @@ import {
 } from "./csrelay.js";
 import { remoteQuery, remotePeriod } from "./tpq-remote.js";
 import { aiEnabledFor, periodForAddrMsg } from "./ai-qa.js";
+import { runDailyReportCron, storeLock } from "./tp-daily-report.mjs";
 import { loadSettings, handleSettingsDm, localText, withPrefix } from "./bot-settings.js";
 
 const UA = "Mozilla/5.0 (compatible; cf-tgagnes-tpq/1.0)";
@@ -931,6 +932,14 @@ export async function handleAgnesQueryUpdate(update, env, rawDeps) {
     if (/^\/faq(@\w+)?\s*$/i.test(text)) { await say(await faqReport(deps)); return "dm:faq"; }
     if (/^\/pending(@\w+)?\s*$/i.test(text)) { await say(await pendingList(deps)); return "dm:pending"; }
     if (/^\/(start|help|menu)(@\w+)?\s*$/i.test(text)) { await say(AGNES_DM_HELP); return "dm:owner-help"; }
+    const rd = text.match(/^\/重发日报(?:@\w+)?\s+(\d{4}-\d{2}-\d{2})\s*$/);
+    if (rd) {
+      await say("正在重发 " + rd[1] + " 内部日报…");
+      const lock = env.TP_REPORT_KV ? null : storeLock((path, body) => deps.store(path, body));
+      const r = await runDailyReportCron(null, env, { lock, forceDate: rd[1], force: true });
+      await say(r.ok ? ("已重发 " + rd[1] + " 内部日报（截图机器人私聊）。") : ("重发失败：" + (r.error || r.skipped || "未知")));
+      return "dm:resend-report";
+    }
 
     // /find：查地址
     const fm = text.match(/^\/find(?:@\w+)?(?:\s+([\s\S]*))?$/i);

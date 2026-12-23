@@ -364,12 +364,12 @@ function isFinalAttempt(event) {
   return d.getUTCHours() !== 16 || d.getUTCMinutes() >= 20;
 }
 
-export async function runDailyReportCron(event, env, { lock, fetchSources, send } = {}) {
+export async function runDailyReportCron(event, env, { lock, fetchSources, send, forceDate, force } = {}) {
   const when = event?.scheduledTime != null ? Number(event.scheduledTime) : Date.now();
-  const date = reportDateFromScheduledTime(when);
+  const date = forceDate || reportDateFromScheduledTime(when);
   const store = lock || (env?.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : null);
   if (!store) return { error: "no-lock", date };
-  if (await alreadySent(store, date)) {
+  if (!force && await alreadySent(store, date)) {
     safeLog("daily-report skip already-sent", date);
     return { skipped: "already-sent", date };
   }
