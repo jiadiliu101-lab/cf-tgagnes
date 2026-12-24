@@ -15,6 +15,8 @@ import { runBuyWatch, readGuidePrice, DEFAULT_THRESHOLD_TP } from "./tp-buy-watc
 import { runBalWatch, readBalances, isBalOnlyCron, EVERY_MS as BAL_EVERY_MS } from "./bal-watch.mjs";
 import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
+import { runPresaleDepositWatch, PRESALE_DEPOSITS_PATH } from "./presale-deposit-watch.mjs";
+import { presaleConfig } from "./presale-client.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { isFundsDispatchCron, runFundsDispatch, isAirdropDispatchCron, runAirdropDispatch } from "./funds-dispatch.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
@@ -333,6 +335,7 @@ export default {
     ctx.waitUntil(armTpBalWatch(env, true)); // 余额监控每 2 分钟 cron 直接查一次，BotStore 闹钟作备份
     ctx.waitUntil(runTpDashWatch(env));
     ctx.waitUntil(runTpDepositWatch(env));
+    ctx.waitUntil(runTpPresaleDepositWatch(env));
   },
 };
 
@@ -2145,7 +2148,7 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state" || k === "dashwatch:state") ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state" || k === "presaledep:state" || k === "dashwatch:state") ? k : null;
 }
 
 async function runTpBuyWatch(env) {
@@ -2195,6 +2198,36 @@ async function runTpDepositWatch(env) {
     return r;
   } catch (e) {
     safeLog("deposit-watch cron", e && e.message ? String(e.message).slice(0, 120) : "err");
+    return { error: "cron-threw" };
+  }
+}
+
+// 预售理财入金通知：独立推送，读加密变量 PRESALE_SOURCE_URL + PRESALE_SOURCE_TOKEN（零泄漏），由 @Chat_061bot 私聊主人
+async function runTpPresaleDepositWatch(env) {
+  try {
+    const cfg = presaleConfig(env);
+    if (!cfg) return { skipped: "unconfigured" };
+    const lock = env.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : storeLock((path, body) => storeCall(env, path, body));
+    const token = env.HOST_TG_BOT_TOKEN || env.TP_TG_BOT_TOKEN || "";
+    const chatId = env.ALLOWED_CHAT_ID || TP_DEFAULT_CHAT_ID;
+    const r = await runPresaleDepositWatch({
+      lock,
+      fetchFeed: async () => {
+        const res = await fetch(cfg.url + PRESALE_DEPOSITS_PATH, {
+          method: "GET",
+          headers: { Accept: "application/json", "X-Finance-Bot-Token": cfg.token },
+          signal: AbortSignal.timeout(15_000),
+          cf: { cacheTtl: 0 },
+        });
+        if (!res.ok) throw new Error("presale-deposits " + res.status);
+        return res.json();
+      },
+      send: (text) => sendMessageOnly(token, chatId, text),
+    });
+    if (r?.sent || r?.error || r?.skipped === "initialized") safeLog("presale-deposit-watch", JSON.stringify(r).slice(0, 160));
+    return r;
+  } catch {
+    safeLog("presale-deposit-watch cron", "err");
     return { error: "cron-threw" };
   }
 }
