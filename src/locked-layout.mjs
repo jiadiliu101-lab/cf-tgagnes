@@ -138,6 +138,17 @@ export function render(model = {}, _opts = {}) {
     n += 1;
   }
 
+  const p = model.presale;
+  if (p && (Number(p.cumUsd || 0) > 0 || Number(p.dayUsd || 0) > 0 || Number(p.dayOrders || 0) > 0)) {
+    parts.push('');
+    parts.push(`${n}. 预售理财业绩（单独统计，不计入总业绩）`);
+    parts.push(`- 累计预售理财：${fmtUsdt(p.cumUsd)} U（当日新增 ${fmtUsdt(p.dayUsd)} U${countSuffix(p.dayOrders)}）`);
+    for (const row of Array.isArray(p.rows) ? p.rows : []) {
+      const label = row.excludeFromTotal ? `${row.name}（不计入合计）` : row.name;
+      parts.push(`- ${label}：累计 ${fmtUsdt(row.cumUsd)} U（当日新增 ${fmtUsdt(row.dayUsd)} U${countSuffix(row.dayOrders)}）`);
+    }
+  }
+
   let text = parts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   if (text.length > 4096) text = text.slice(0, 4050) + '\n……（已截断，完整内容见看板）';
   return text;
