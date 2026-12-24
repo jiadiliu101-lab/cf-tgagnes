@@ -333,13 +333,46 @@ test("handleAgnesQueryUpdate appends presale on authorized card and NEVER calls 
     assert.match(outText, /预售理财：个人 300 U ｜ 伞下 500 U ｜ 大区 500 U ｜ 小区 0 U/);
     assert.doesNotMatch(outText, /总业绩（含预售理财）|private-vault/);
 
-    // Sanity check: appendPresaleToCard leaves text intact if no entry
-    const unchanged = await appendPresaleToCard(env, ADDR_2, "base text", {
+    // 取到了但这个地址确实没有预售理财：明说 0 U，不省略、不当取不到
+    const zeroCard = await appendPresaleToCard(env, ADDR_2, "base text", {
       fetchImpl: async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
     });
-    assert.equal(unchanged, "base text");
+    assert.match(zeroCard, /预售理财：个人 0 U ｜ 伞下 0 U/);
+    assert.match(zeroCard, /今日预售理财：0 U（0 笔）/);
+    // 取不到（上游失败）：明说暂未取到，绝不报假 0
+    const naCard = await appendPresaleToCard(env, ADDR_2, "base text", {
+      fetchImpl: async () => new Response("boom", { status: 502 }),
+    });
+    assert.match(naCard, /预售理财：暂未取到/);
+    assert.doesNotMatch(naCard, /预售理财：个人 0 U/);
   } finally {
     globalThis.fetch = origFetch;
     clearPresaleCache();
   }
+});
+
+test("member-areas 分页拉全：第二页地址不误报 0；分页中途失败判暂未取到", async () => {
+  clearPresaleCache();
+  const env = { PRESALE_SOURCE_URL: FAKE_BASE, PRESALE_SOURCE_TOKEN: FAKE_TOKEN };
+  const page1 = Array.from({ length: 500 }, (_, i) => ({
+    address: "0x" + String(i + 1).padStart(40, "0"),
+    personal_invest_usd: "1", team_perf_usd: "0", line_perf_usd: "1", big_area_perf_usd: "0", small_area_perf_usd: "0",
+  }));
+  const mkFetch = (failPage2) => async (url) => {
+    const u = String(url);
+    if (u.includes("/api/deposits")) return new Response(JSON.stringify({ summary: {}, items: [] }), { status: 200 });
+    if (u.includes("page=2")) {
+      if (failPage2) return new Response("boom", { status: 502 });
+      return new Response(JSON.stringify({ summary: { perf_members: 501 }, items: [
+        { address: ADDR_1, personal_invest_usd: "300", team_perf_usd: "900", line_perf_usd: "1200", big_area_perf_usd: "600", small_area_perf_usd: "300" },
+      ] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ summary: { perf_members: 501 }, items: page1 }), { status: 200 });
+  };
+  const bundle = await fetchPresaleBundle(env, { fetchImpl: mkFetch(false) });
+  assert.equal(bundle.complete, true);
+  assert.equal(presaleForAddress(bundle, ADDR_1).personal, 300);
+  const broken = await fetchPresaleBundle(env, { fetchImpl: mkFetch(true) });
+  assert.equal(broken.complete, false);
+  clearPresaleCache();
 });

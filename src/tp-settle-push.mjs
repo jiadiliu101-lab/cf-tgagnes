@@ -2,7 +2,7 @@
 // Retries at 16:10 and 16:20 UTC if the snapshot is not ready yet. Sent lock prevents duplicates.
 // Freezes/locks the previous Beijing day first, then sendMessage (text only, no image).
 // Never logs tokens. Retry crons at 17:15 and 17:30 share the same sent lock.
-import { sendMessageOnly } from "./tp-daily-report.mjs";
+import { sendMessageOnly, fetchPresaleDailyOverview } from "./tp-daily-report.mjs";
 import { reportDateFromScheduledTime } from "./locked-layout.mjs";
 
 export { reportDateFromScheduledTime, sendMessageOnly };
@@ -250,8 +250,27 @@ function formatSettleBlock(title, sub, rec, ref, notesNow) {
   return lines;
 }
 
+/**
+ * 结算文字末尾的预售理财段：单独统计、不参与应结算。
+ * presale 为 fetchPresaleDailyOverview 的结果（大区累计/当日）；null = 取不到，明说暂未取到；
+ * 取到了但为 0 也明说 0，不省略。
+ */
+export function formatPresaleSettleLines(presale) {
+  const lines = ["", "【预售理财 · 单独统计，不参与应结算】"];
+  if (!presale) {
+    lines.push("预售理财：暂未取到（单独统计，不参与应结算）");
+    return lines;
+  }
+  lines.push("合计    累计 " + fmtAmt(presale.cumUsd) + " U    当日新增 " + fmtAmt(presale.dayUsd) + " U（" + (Number(presale.dayOrders) || 0) + " 笔）");
+  for (const row of Array.isArray(presale.rows) ? presale.rows : []) {
+    const label = row.excludeFromTotal ? row.name + "（不计入合计）" : row.name;
+    lines.push(label + "    累计 " + fmtAmt(row.cumUsd) + " U    当日新增 " + fmtAmt(row.dayUsd) + " U（" + (Number(row.dayOrders) || 0) + " 笔）");
+  }
+  return lines;
+}
+
 /** Plain-text settlement box. Optional first line 「测试」 for a one-off test send. Optional cumulative section. */
-export function formatSettleText(rec, { test = false, ref, cumulative, notesNow } = {}) {
+export function formatSettleText(rec, { test = false, ref, cumulative, notesNow, presale = null } = {}) {
   const lines = [];
   if (test) lines.push("测试");
   lines.push(...formatSettleBlock(
@@ -273,6 +292,7 @@ export function formatSettleText(rec, { test = false, ref, cumulative, notesNow 
       notesNow,
     ));
   }
+  lines.push(...formatPresaleSettleLines(presale));
   return lines.join("\n");
 }
 
@@ -388,7 +408,7 @@ export async function loadReferrerMap(date, env, { fetchSnap } = {}) {
   return referrerMapFromRows(j && j.rows);
 }
 
-export async function runSettlePushCron(event, env, { lock, freeze, send, test = false, referrerMap, cumulative, loadRange, notesNow } = {}) {
+export async function runSettlePushCron(event, env, { lock, freeze, send, test = false, referrerMap, cumulative, loadRange, notesNow, fetchPresale } = {}) {
   const when = event?.scheduledTime != null ? Number(event.scheduledTime) : Date.now();
   const date = reportDateFromScheduledTime(when);
   if (!lock) return { error: "no-lock", date };
@@ -424,7 +444,15 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
       cum = null;
     }
   }
-  const text = formatSettleText(frozen.rec, { test, ref, cumulative: cum || undefined, notesNow: notes });
+  // 预售理财按结算日取大区累计/当日，单独附在末尾；取不到不阻断结算发送，文字里明说暂未取到。
+  let presale = null;
+  try {
+    presale = await (fetchPresale ? fetchPresale(date) : fetchPresaleDailyOverview(env, date));
+  } catch (e) {
+    safeLog("settle-push presale failed", date, String(e && e.message || e).slice(0, 80));
+    presale = null;
+  }
+  const text = formatSettleText(frozen.rec, { test, ref, cumulative: cum || undefined, notesNow: notes, presale });
   const token = env?.ENG_TG_BOT_TOKEN || env?.HOST_TG_BOT_TOKEN || env?.TP_TG_BOT_TOKEN || ""; // 截图机器人优先（与内部汇总/余额报警/求购补充同路由），未配置回退旧机器人防断
   const chatId = env?.ALLOWED_CHAT_ID || DEFAULT_CHAT_ID;
   const sendFn = send || sendMessageOnly;

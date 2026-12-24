@@ -113,7 +113,10 @@ const EXPECTED_1130 = `TokenPLUS AI 内部数据汇总日期：11.30
 - 待领取变动：USDT +48.07 / TP +12,595.5856
 
 5. 公司账号 业绩（去重）
-- 公司号所有业绩：6,460`;
+- 公司号所有业绩：6,460
+
+6. 预售理财业绩（单独统计，不计入总业绩）
+- 预售理财：暂未取到`;
 
 // 11-30 定格快照（看板 /snapshots/2026-11-30*.json、/bot/snap-2026-11-30.json 精简版，去掉报告不用的逐地址数组），
 // 12-05 核对：公司段从 0x2227…（序号 200）起 = 6,460；待领取基准 = 11-29 23:59:59 逐地址链上读数。
@@ -310,4 +313,18 @@ test("日报单独附上预售理财业绩（Moore团队 / TP团队 / 公司账�
   assert.match(text, /- Moore团队：累计 13,300 U（当日新增 2,200 U（8 笔））/);
   assert.match(text, /- TP团队：累计 3,100 U（当日新增 3,000 U（2 笔））/);
   assert.match(text, /- 公司账号（不计入合计）：累计 0 U/);
+});
+
+test("内部汇总预售理财为 0 明说 0，取不到明说暂未取到", () => {
+  const base = { date: "2026-12-24", total: {}, segs: [] };
+  const zero = renderLocked({ ...base, presale: { cumUsd: 0, dayUsd: 0, dayOrders: 0, rows: [
+    { name: "Moore团队", cumUsd: 0, dayUsd: 0, dayOrders: 0 },
+    { name: "TP团队", cumUsd: 0, dayUsd: 0, dayOrders: 0 },
+    { name: "公司账号", excludeFromTotal: true, cumUsd: 0, dayUsd: 0, dayOrders: 0 },
+  ] } });
+  assert.match(zero, /预售理财业绩（单独统计，不计入总业绩）/);
+  assert.match(zero, /- 累计预售理财：0 U（当日新增 0 U（0 笔））/);
+  assert.match(zero, /- Moore团队：累计 0 U/);
+  const na = renderLocked({ ...base, presale: null });
+  assert.match(na, /- 预售理财：暂未取到/);
 });

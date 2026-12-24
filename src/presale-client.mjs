@@ -126,6 +126,7 @@ export async function fetchRegionsSpine(env, { fetchImpl, timeoutMs = PRESALE_TI
 }
 
 export function buildPresaleBundle(depositsJson, areasJson) {
+  const complete = !!(depositsJson && areasJson);
   const todayStr = beijingToday();
   const byAddress = {};
   const ensure = (addr) => {
@@ -227,6 +228,9 @@ export function buildPresaleBundle(depositsJson, areasJson) {
       perfMembers: as ? num(as.perf_members) : 0,
     },
     byAddress,
+    // complete=false 表示 deposits 或 member-areas 有一边没取到：
+    // 此时不能把缺失当成 0，卡片应显示「暂未取到」。
+    complete,
   };
 }
 
@@ -247,10 +251,35 @@ export async function fetchPresaleBundle(env, { fetchImpl, timeoutMs = PRESALE_T
 
   const f = fetchImpl || globalThis.fetch;
   const authHeaders = { Accept: "application/json", "X-Finance-Bot-Token": cfg.token };
+  // member-areas 必须分页拉全：只拉第一页时，排在 500 名之后的地址会被误报成预售理财 0。
+  // 任一页取不到就整边判失败（complete=false），宁可显示「暂未取到」也不报假 0。
+  const fetchMemberAreas = async () => {
+    const size = 500;
+    const items = [];
+    let first = null;
+    for (let page = 1; page <= 20; page++) {
+      const j = await safeGetJson(
+        f,
+        `${cfg.url}/api/member-areas?page=${page}&size=${size}&only_with_perf=1&order_by=line_desc`,
+        authHeaders,
+        timeoutMs,
+      );
+      if (!j || !Array.isArray(j.items)) return null;
+      if (!first) first = j;
+      items.push(...j.items);
+      const total = num(j.total ?? (j.meta && j.meta.total) ?? (j.summary && j.summary.perf_members));
+      if (total > 0 && items.length >= total) break;
+      if (j.has_next === false || j.hasNext === false) break;
+      const pageSize = num(j.size ?? (j.meta && j.meta.size) ?? j.per_page) || size;
+      if (j.items.length < pageSize && j.has_next !== true && j.hasNext !== true) break;
+      if (page === 20) return null; // 超过 10000 条仍没拉完：不完整，判取不到
+    }
+    return { ...first, items };
+  };
   const run = (async () => {
     const [depositsJson, areasJson] = await Promise.all([
       safeGetJson(f, `${cfg.url}/api/deposits?all=1`, authHeaders, timeoutMs),
-      safeGetJson(f, `${cfg.url}/api/member-areas?page=1&size=500&only_with_perf=1&order_by=line_desc`, authHeaders, timeoutMs),
+      fetchMemberAreas(),
     ]);
     if (!depositsJson && !areasJson) return null;
     const bundle = buildPresaleBundle(depositsJson, areasJson);
@@ -344,31 +373,63 @@ export async function resolvePresaleForAddress(env, addr, opts = {}) {
 }
 
 /**
+ * 状态版解析，区分三种情况（客服 / 播报卡片用）：
+ * - { status: "ok", entry }：取到了且大于 0
+ * - { status: "zero", isLevel1 }：数据源完整取到了，这个地址确实是 0
+ * - { status: "unavailable" }：未配置 / 取不到 / 数据不完整，不能当成 0
+ */
+export async function resolvePresaleState(env, addr, opts = {}) {
+  if (!presaleConfig(env)) return { status: "unavailable" };
+  const [bundle, spine] = await Promise.all([
+    fetchPresaleBundle(env, opts),
+    fetchRegionsSpine(env, opts).catch(() => null),
+  ]);
+  if (!bundle || bundle.complete === false) return { status: "unavailable" };
+  const entry = presaleForAddress(bundle, addr, { spine, note: opts.note || "" });
+  if (entry) return { status: "ok", entry };
+  // 一级地址但 spine 没取到：分不清独立口径，宁可说暂未取到，也不报伞下数或假 0。
+  if (!spine && isLevel1NoteText(opts.note)) return { status: "unavailable" };
+  const a = String(addr || "").toLowerCase();
+  return { status: "zero", isLevel1: !!(spine && spine.byAddr && spine.byAddr.has(a)) };
+}
+
+/**
  * Pure formatter:
  * - Level-1 address (entry.isLevel1 === true): prints INDEPENDENT presale ONLY (never raw umbrella).
  * - Other addresses: prints standalone umbrella presale (NEVER merged into on-chain totals).
+ * - entry 为 { status: "zero" } 时明说 0 U；{ status: "unavailable" } 时明说暂未取到。
+ * - 今日预售理财也始终明说，为 0 显示 0 U（0 笔）。
  */
 export function appendPresaleLines(text, entry, { isZh = true } = {}) {
   if (!text || !entry) return text;
   const extra = [];
 
+  if (entry.status === "unavailable") {
+    extra.push(isZh ? "预售理财：暂未取到（单独统计，不计入总业绩）" : "Presale: temporarily unavailable (counted separately)");
+    return `${text}\n${extra.join("\n")}`;
+  }
+  if (entry.status === "zero") {
+    if (entry.isLevel1) {
+      extra.push(isZh
+        ? "预售理财（独立）：合计 0 U（本人 0 U ｜ 独立伞下 0 U）"
+        : "Presale (independent): Total 0 U (Personal 0 U | Subtree 0 U)");
+    } else {
+      extra.push(isZh ? "预售理财：个人 0 U ｜ 伞下 0 U" : "Presale: Personal 0 U | Team 0 U");
+    }
+    extra.push(isZh ? "今日预售理财：0 U（0 笔）" : "Today presale: 0 U (0)");
+    return `${text}\n${extra.join("\n")}`;
+  }
+  if (entry.status === "ok" && entry.entry) entry = entry.entry;
+
   if (entry.isLevel1) {
     if (isZh) {
       extra.push(`预售理财（独立）：合计 ${fmtU(entry.indepLine)} U（本人 ${fmtU(entry.personal)} U ｜ 独立伞下 ${fmtU(entry.indepTeam)} U）`);
-      if (entry.todayPersonal > 0) {
-        extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
-      }
+      extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
     } else {
       extra.push(`Presale (independent): Total ${fmtU(entry.indepLine)} U (Personal ${fmtU(entry.personal)} U | Subtree ${fmtU(entry.indepTeam)} U)`);
-      if (entry.todayPersonal > 0) {
-        extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
-      }
+      extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
     }
     return `${text}\n${extra.join("\n")}`;
-  }
-
-  if (entry.personal <= 0 && entry.team <= 0 && entry.line <= 0 && entry.todayPersonal <= 0) {
-    return text;
   }
 
   if (isZh) {
@@ -377,25 +438,20 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
       line += ` ｜ 大区 ${fmtU(entry.bigArea)} U ｜ 小区 ${fmtU(entry.smallArea)} U`;
     }
     extra.push(line);
-    if (entry.todayPersonal > 0) {
-      extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
-    }
+    extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
   } else {
     let line = `Presale: Personal ${fmtU(entry.personal)} U | Team ${fmtU(entry.team)} U`;
     if (entry.bigArea > 0 || entry.smallArea > 0) {
       line += ` | Big ${fmtU(entry.bigArea)} U | Small ${fmtU(entry.smallArea)} U`;
     }
     extra.push(line);
-    if (entry.todayPersonal > 0) {
-      extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
-    }
+    extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
   }
 
   return `${text}\n${extra.join("\n")}`;
 }
 
 export async function appendPresaleToCard(env, addr, text, opts = {}) {
-  const entry = await resolvePresaleForAddress(env, addr, opts);
-  if (!entry) return text;
-  return appendPresaleLines(text, entry, { isZh: opts.isZh !== false });
+  const state = await resolvePresaleState(env, addr, opts).catch(() => ({ status: "unavailable" }));
+  return appendPresaleLines(text, state, { isZh: opts.isZh !== false });
 }
