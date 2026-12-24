@@ -107,7 +107,7 @@ test("worker: group query uses the server's answer (server + 1 address-file chec
   dashFetches = 0;
   const r = await handleAgnesQueryUpdate(gmsg(MID), wenv({ TPQ_SERVER_URL: "https://tpq.test", TPQ_SERVER_KEY: KEY }), d);
   assert.equal(r, "group:answered");
-  assert.equal(d.sent.at(-1).text, "REMOTE-CARD");
+  assert.equal(d.sent.at(-1).text, "REMOTE-CARD\n预售理财：暂未取到（单独统计，不计入总业绩）");
   assert.equal(dashFetches, 1, "只多取一次地址文件，确认地址存在");
   assert.equal(seen.path, "/tpq/query");
   assert.equal(seen.key, KEY);
@@ -143,7 +143,7 @@ test("worker: owner DM uses the server, falls back on failure", async () => {
   const d = mkDeps();
   remote = async () => new Response(JSON.stringify({ text: "OWNER-REMOTE" }));
   await handleAgnesQueryUpdate(dm(OUTSIDE), wenv({ TPQ_SERVER_URL: "https://tpq.test", TPQ_SERVER_KEY: KEY }), d);
-  assert.equal(d.sent.at(-1).text, "OWNER-REMOTE");
+  assert.equal(d.sent.at(-1).text, "OWNER-REMOTE\n预售理财：暂未取到（单独统计，不计入总业绩）");
   remote = async () => new Response("x", { status: 503 });
   await handleAgnesQueryUpdate(dm(OUTSIDE), wenv({ TPQ_SERVER_URL: "https://tpq.test", TPQ_SERVER_KEY: KEY }), d);
   assert.match(d.sent.at(-1).text, /个人入金/);
