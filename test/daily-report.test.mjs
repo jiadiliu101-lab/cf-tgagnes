@@ -262,3 +262,52 @@ test("00:00 / 00:10 遇到未定格的实时数据先不发，等定格快照；
   assert.equal(last.source, "live");
   assert.equal(sent.length, 1);
 });
+
+test("日报单独附上预售理财业绩（Moore团队 / TP团队 / 公司账号），绝不混入链上总业绩", async () => {
+  const lock = memoryLock();
+  const env = { HOST_TG_BOT_TOKEN: "TGTOKEN", ALLOWED_CHAT_ID: "6911005579", TP_DASHBOARD_URL: "https://dash.test" };
+  const live = {
+    summary: {
+      dataCutTime: 1795881532, dataCutBlock: 1, totalUsdt: 1000, registered: 50, usdtWithdrawn: 100, tpDelivered: 0, subUsdt: 1000, nodeUsdt: 0,
+      todayBeijing: { date: "2026-12-24", totalUsdt: 200, binds: 5, usdtOut: 20, tpOut: 0, subUsdt: 200, nodeUsdt: 0 },
+    },
+    regions: {
+      checksum: { totalUsdt: 1000, totalRegs: 50, totalWithdraw: 100, totalTp: 0, outsideUsdt: 0, outsideRegs: 0 },
+      periodChecksum: { totalUsdt: 200, totalRegs: 5, totalWithdraw: 20, totalTp: 0 },
+      segments: [], outsideSum: { usdt: 0, regs: 0, pendingUsdt: 0, pendingTp: 0 },
+    },
+    snap: null, snapRegions: null, botSnap: null,
+  };
+  const sent = [];
+  const res = await runDailyReportCron(
+    { cron: "20 16 * * *", scheduledTime: Date.UTC(2026, 11, 24, 16, 20, 0) },
+    env,
+    {
+      lock,
+      fetchSources: async () => live,
+      fetchPresale: async () => ({
+        cumUsd: 16400,
+        dayUsd: 5200,
+        dayOrders: 10,
+        rows: [
+          { id: "moore", name: "Moore团队", excludeFromTotal: false, cumUsd: 13300, dayUsd: 2200, dayOrders: 8 },
+          { id: "tp", name: "TP团队", excludeFromTotal: false, cumUsd: 3100, dayUsd: 3000, dayOrders: 2 },
+          { id: "company", name: "公司账号", excludeFromTotal: true, cumUsd: 0, dayUsd: 0, dayOrders: 0 },
+        ],
+      }),
+      send: async (_t, _c, text) => { sent.push(text); return { ok: true }; },
+    }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(sent.length, 1);
+  const text = sent[0];
+  // Pure on-chain totals remain untouched!
+  assert.match(text, /- 实际总业绩：1,000\n/);
+  assert.match(text, /- 当日新增业绩：200（/);
+  // Separate presale section appended cleanly
+  assert.match(text, /6\. 预售理财业绩（单独统计，不计入总业绩）/);
+  assert.match(text, /- 累计预售理财：16,400 U（当日新增 5,200 U（10 笔））/);
+  assert.match(text, /- Moore团队：累计 13,300 U（当日新增 2,200 U（8 笔））/);
+  assert.match(text, /- TP团队：累计 3,100 U（当日新增 3,000 U（2 笔））/);
+  assert.match(text, /- 公司账号（不计入合计）：累计 0 U/);
+});

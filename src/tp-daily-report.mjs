@@ -5,6 +5,7 @@ import {
   render as renderLocked,
   reportDateFromScheduledTime,
 } from "./locked-layout.mjs";
+import { presaleConfig } from "./presale-client.mjs";
 
 export { renderLocked, reportDateFromScheduledTime };
 
@@ -142,7 +143,7 @@ const SEG_ORDER = [
   { id: "company", name: "公司账号" },
 ];
 
-export function buildModelFromSources({ date, preview = false, asOf = null, asOfBlock = null, cum, day, regions } = {}) {
+export function buildModelFromSources({ date, preview = false, asOf = null, asOfBlock = null, cum, day, regions, presale = null } = {}) {
   const checksum = regions?.checksum || {};
   const periodChecksum = regions?.periodChecksum || {};
   const total = fromTotal(cum, day);
@@ -184,7 +185,49 @@ export function buildModelFromSources({ date, preview = false, asOf = null, asOf
       pendingUsdt: numOrNull(outsideCum.pendingUsdt ?? regions?.checksum?.outsidePendingUsdt),
       pendingTp: numOrNull(outsideCum.pendingTp ?? regions?.checksum?.outsidePendingTp),
     },
+    presale: presale || null,
   };
+}
+
+/**
+ * Fetches date-scoped presale/finance overview (Moore/TP/Company breakdown) from encrypted PRESALE_SOURCE_URL.
+ * Fails closed to null if unconfigured or upstream fails; never logs URL/token.
+ */
+export async function fetchPresaleDailyOverview(env, date, fetchImpl) {
+  const cfg = presaleConfig(env);
+  if (!cfg || !date) return null;
+  try {
+    const f = fetchImpl || globalThis.fetch;
+    const r = await f(`${cfg.url}/api/overview?date=${encodeURIComponent(date)}`, {
+      method: "GET",
+      headers: { Accept: "application/json", "X-Finance-Bot-Token": cfg.token },
+      signal: AbortSignal.timeout(8_000),
+      cf: { cacheTtl: 0 },
+    });
+    if (!r || !r.ok) return null;
+    const j = await r.json().catch(() => null);
+    const rep = j?.report;
+    const totals = rep?.totals;
+    if (!rep || !totals) return null;
+    const rows = Array.isArray(rep.rows)
+      ? rep.rows.map((row) => ({
+          id: String(row?.id || ""),
+          name: String(row?.name || row?.id || ""),
+          excludeFromTotal: Boolean(row?.excludeFromTotal),
+          cumUsd: num(row?.net?.linePerfUsd),
+          dayUsd: num(row?.net?.rangeUsd),
+          dayOrders: num(row?.net?.rangeOrders),
+        }))
+      : [];
+    return {
+      cumUsd: num(totals.effectiveTotalLineUsd),
+      dayUsd: num(totals.effectiveTotalRangeUsd),
+      dayOrders: num(totals.effectiveTotalRangeOrders),
+      rows,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function getJson(base, path, { timeout = 15000 } = {}) {
@@ -364,7 +407,7 @@ function isFinalAttempt(event) {
   return d.getUTCHours() !== 16 || d.getUTCMinutes() >= 20;
 }
 
-export async function runDailyReportCron(event, env, { lock, fetchSources, send, forceDate, force } = {}) {
+export async function runDailyReportCron(event, env, { lock, fetchSources, fetchPresale, send, forceDate, force } = {}) {
   const when = event?.scheduledTime != null ? Number(event.scheduledTime) : Date.now();
   const date = forceDate || reportDateFromScheduledTime(when);
   const store = lock || (env?.TP_REPORT_KV ? kvLock(env.TP_REPORT_KV) : null);
@@ -393,7 +436,8 @@ export async function runDailyReportCron(event, env, { lock, fetchSources, send,
     safeLog("daily-report no data", date, pack.reason || "", pack.todayDate || "");
     return { skipped: pack.reason, date, todayDate: pack.todayDate };
   }
-  const model = buildModelFromSources(pack.modelInput);
+  const presale = await (fetchPresale ? fetchPresale(date) : fetchPresaleDailyOverview(env, date));
+  const model = buildModelFromSources({ ...pack.modelInput, presale });
   const text = renderLocked(model);
   const token = env?.ENG_TG_BOT_TOKEN || env?.HOST_TG_BOT_TOKEN || env?.TP_TG_BOT_TOKEN || ""; // 截图机器人优先，未配置回退旧机器人防断
   const chatId = env?.ALLOWED_CHAT_ID || DEFAULT_CHAT_ID;
