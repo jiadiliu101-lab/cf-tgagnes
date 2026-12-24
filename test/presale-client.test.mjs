@@ -158,6 +158,55 @@ test("level-1 spine address replies with INDEPENDENT presale ONLY (never raw umb
   assert.doesNotMatch(tpL1, /大区|小区|总业绩（含预售理财）/);
 });
 
+test("live finance spine overrides prevent mis-cutting #115, #114, and #199", () => {
+  const N112 = "0x1e4240c57aa8da2453e5bbe314b22c6798c2471d";
+  const N115 = "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c";
+  const N113 = "0x0c377d45f27bc6a9ee8b6a3f0910b8663492efe7";
+  const N114 = "0xe00f27afee0b4a50db4ddb7487daaf725511d83f";
+  const N116 = "0xfb1a702b091e6f6e32ce0ce11e27e259f513c9c6";
+  const N199 = "0x6f2cb2da15ab31f4bc2c63e98dda74814553f91b";
+  const N2 = "0xdcb6c3a85751c2ae9b591beda577d0340d077652";
+  const N101 = "0xac4528655611f062cd0f36fd2e456a776a9dcac2";
+  const N200 = "0x222779ee8eb3ec00ff8be3dbd0ba5d092a1e21ec";
+
+  // Old chain order in regions.json: #112->#113->#114->#115->#116, #199->#200, #101->#102
+  const spine = buildRegionsSpine({
+    rows: [
+      { id: 112, addressLc: N112, nextId: 113, nextUnder: true, segmentId: "moore" },
+      { id: 113, addressLc: N113, nextId: 114, nextUnder: true, segmentId: "moore" },
+      { id: 114, addressLc: N114, nextId: 115, nextUnder: true, segmentId: "moore" },
+      { id: 115, addressLc: N115, nextId: 116, nextUnder: true, segmentId: "moore" },
+      { id: 116, addressLc: N116, nextId: 199, nextUnder: true, segmentId: "moore" },
+      { id: 199, addressLc: N199, nextId: 200, nextUnder: true, segmentId: "moore" },
+      { id: 2, addressLc: N2, nextId: 101, nextUnder: true, segmentId: "tp" },
+      { id: 101, addressLc: N101, nextId: 102, nextUnder: true, segmentId: "tp" },
+      { id: 200, addressLc: N200, nextId: null, nextUnder: false, segmentId: "company" },
+    ],
+  });
+  const mk = (p, t) => ({ personal: p, team: t, line: p + t, bigArea: t, smallArea: 0, todayPersonal: 0, todayOrders: 0, orders: 0 });
+  const bundle = {
+    byAddress: {
+      [N112]: mk(0, 10800),
+      [N115]: mk(0, 10800),
+      [N113]: mk(0, 8800),
+      [N114]: mk(0, 8800),
+      [N116]: mk(0, 8400),
+      [N199]: mk(0, 3100),
+      [N2]: mk(100, 3000),
+      [N101]: mk(0, 0),
+      [N200]: mk(0, 0),
+    },
+  };
+
+  assert.equal(presaleForAddress(bundle, N112, { spine }).indepLine, 0);
+  assert.equal(presaleForAddress(bundle, N115, { spine }).indepLine, 2000);
+  assert.equal(presaleForAddress(bundle, N113, { spine }).indepLine, 0);
+  assert.equal(presaleForAddress(bundle, N114, { spine }).indepLine, 400);
+  assert.equal(presaleForAddress(bundle, N116, { spine }).indepLine, 5300);
+  assert.equal(presaleForAddress(bundle, N199, { spine }).indepLine, 0);
+  assert.equal(presaleForAddress(bundle, N2, { spine }).indepLine, 3100);
+});
+
 test("tp.js formatSummary, formatAddress, and execTool include presale when configured and stay identical when unset", async () => {
   const baseSummary = {
     dataCutTime: 1735000000,

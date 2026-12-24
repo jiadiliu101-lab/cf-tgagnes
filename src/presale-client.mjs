@@ -278,6 +278,16 @@ export async function fetchPresaleBundle(env, { fetchImpl, timeoutMs = PRESALE_T
  * - Fail-safe: if spine is unavailable and note indicates level-1, returns null (never leaks raw umbrella).
  * - Other addresses (level-2/3 or unlabelled): returns normal umbrella presale performance.
  */
+// Finance tree spine next-node overrides (on-chain regions.json remains unchanged).
+// Reflects the live finance tree order: #102..#112 -> #115 -> #113 -> #114 -> #116..#199 -> #2..#101 -> #200..#222.
+export const FINANCE_SPINE_NEXT_OVERRIDES = {
+  "0x1e4240c57aa8da2453e5bbe314b22c6798c2471d": "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c", // #112 -> #115
+  "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c": "0x0c377d45f27bc6a9ee8b6a3f0910b8663492efe7", // #115 -> #113
+  "0xe00f27afee0b4a50db4ddb7487daaf725511d83f": "0xfb1a702b091e6f6e32ce0ce11e27e259f513c9c6", // #114 -> #116
+  "0x6f2cb2da15ab31f4bc2c63e98dda74814553f91b": "0xdcb6c3a85751c2ae9b591beda577d0340d077652", // #199 -> #2
+  "0xac4528655611f062cd0f36fd2e456a776a9dcac2": "0x222779ee8eb3ec00ff8be3dbd0ba5d092a1e21ec", // #101 -> #200
+};
+
 export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}) {
   if (!bundle || !bundle.byAddress || !addr) return null;
   const a = String(addr).toLowerCase();
@@ -290,7 +300,11 @@ export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}
     }
     const ownLine = num(row.line || (row.personal + row.team));
     let nextLine = 0;
-    if (sRow.nextUnder && sRow.nextId != null && spine.byId) {
+    const ovNext = FINANCE_SPINE_NEXT_OVERRIDES[a];
+    if (ovNext) {
+      const nxtEntry = bundle.byAddress[ovNext];
+      if (nxtEntry) nextLine = num(nxtEntry.line || (nxtEntry.personal + nxtEntry.team));
+    } else if (sRow.nextUnder && sRow.nextId != null && spine.byId) {
       const nxt = spine.byId.get(sRow.nextId);
       const nxtEntry = nxt && bundle.byAddress[nxt.addressLc];
       if (nxtEntry) {
