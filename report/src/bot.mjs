@@ -2,6 +2,9 @@
 // ctx = { store: {get, put, delete, list}, getTeams(), send(chatId, text, replyTo?), env, now() 毫秒 }
 // 存储：subs:<群ID> = [地址…]（按授权顺序）
 // 数据：看板 teams.json = { generatedAt, todayDate, notesOk, fields:[total,today,claimed,soldTp], teams:{地址:[…]} }
+// 预售理财单独统计、不混入总业绩：ctx.getPresale(地址) 回 presale-client 的状态（ok/zero/unavailable），
+// ctx.getPresaleRegion(大区名) 回 {cumUsd, dayUsd, dayOrders} 或 null（取不到）。为 0 明说 0，取不到明说暂未取到。
+import { appendPresaleLines } from "../../src/presale-client.mjs";
 
 export const COMMANDS = [
   ["bobao", "加入播报：/bobao 地址（可多个）"],
@@ -27,7 +30,7 @@ export const HELP = [
   "/取消播报大区 TP团队 — 取消大区播报",
   "/发送 TP团队 — 马上发一次大区",
   "",
-  "北京 09:00–23:00 每个整点，每个地址发一条：总业绩、今日新增、伞下已领、团队卖出 TP（按备注去重，和看板一致）。",
+  "北京 09:00–23:00 每个整点，每个地址发一条：总业绩、今日新增、伞下已领、团队卖出 TP（按备注去重，和看板一致），并单独附预售理财（不计入总业绩；为 0 显示 0，取不到显示暂未取到）。",
 ].join("\n");
 
 const ADDR_RE = /0x[0-9a-fA-F]{40}/g;
@@ -47,9 +50,10 @@ export function parseCommand(text, botUsername) {
 
 const fmt = (n, d = 2) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: d });
 
-/** 一条播报（和用户给的模板一致）。v = [total, today, claimed, soldTp]；label = 本群备注（有就放第一行） */
-export function renderTeam(addr, v, label) {
-  return [
+/** 一条播报（和用户给的模板一致）。v = [total, today, claimed, soldTp]；label = 本群备注（有就放第一行）。
+ *  presaleState = presale-client 状态；没给/取不到都明说暂未取到，为 0 明说 0。 */
+export function renderTeam(addr, v, label, presaleState) {
+  const base = [
     ...(label ? [label] : []),
     addr,
     `总业绩（个人+伞下）${fmt(v[0])} U`,
@@ -60,11 +64,27 @@ export function renderTeam(addr, v, label) {
     "",
     `团队卖出 TP ${fmt(v[3])}`,
   ].join("\n");
+  return appendPresaleLines(base + "\n", presaleState || { status: "unavailable" });
 }
 
 export const REGION_NAMES = ["TP团队", "Moore团队", "公司账号"];
-export function renderRegion(name, v) {
-  return [name, `今日新增 ${fmt(v.today)} U`, "", `累计业绩 ${fmt(v.total)} U`].join("\n");
+/** 大区播报。presale = {cumUsd, dayUsd, dayOrders} 或 null（暂未取到）；为 0 明说 0。 */
+export function renderRegion(name, v, presale) {
+  const lines = [name, `今日新增 ${fmt(v.today)} U`, "", `累计业绩 ${fmt(v.total)} U`, ""];
+  if (!presale) lines.push("预售理财：暂未取到（单独统计，不计入累计业绩）");
+  else lines.push(`预售理财（单独统计，不计入累计业绩）：累计 ${fmt(presale.cumUsd)} U，今日新增 ${fmt(presale.dayUsd)} U（${fmt(presale.dayOrders, 0)} 笔）`);
+  return lines.join("\n");
+}
+
+async function presaleStateFor(ctx, addr) {
+  if (!ctx.getPresale) return { status: "unavailable" };
+  try { return (await ctx.getPresale(addr)) || { status: "unavailable" }; }
+  catch { return { status: "unavailable" }; }
+}
+async function presaleRegionFor(ctx, name) {
+  if (!ctx.getPresaleRegion) return null;
+  try { return (await ctx.getPresaleRegion(name)) || null; }
+  catch { return null; }
 }
 const regionKey = (chatId) => "regions:" + chatId;
 async function getRegionSubs(store, chatId) { return (await store.get(regionKey(chatId))) || []; }
@@ -183,7 +203,7 @@ export async function handleUpdate(update, ctx) {
       const chk = checkTeams(await ctx.getTeams(), ctx.now());
       if (!chk.ok) { await reply("现在发不了：" + chk.why); return "test"; }
       for (const n of regionNames) {
-        if (chk.regions && chk.regions[n]) await ctx.send(chatId, renderRegion(n, chk.regions[n]));
+        if (chk.regions && chk.regions[n]) await ctx.send(chatId, renderRegion(n, chk.regions[n], await presaleRegionFor(ctx, n)));
         else await reply(n + " 暂时没有数据（看板还没输出大区数据）。");
       }
       return "send-region";
@@ -195,7 +215,7 @@ export async function handleUpdate(update, ctx) {
       const lb = await getLabels(ctx.store, chatId);
       const miss = [];
       for (const a of only.slice(0, 20)) {
-        if (chk.teams[a]) await ctx.send(chatId, renderTeam(a, chk.teams[a], lb[a])); else miss.push(a);
+        if (chk.teams[a]) await ctx.send(chatId, renderTeam(a, chk.teams[a], lb[a], await presaleStateFor(ctx, a))); else miss.push(a);
       }
       if (miss.length) await reply("看板没有这个地址的备注，查不到：\n" + miss.join("\n"));
       return "send";
@@ -219,13 +239,13 @@ export async function broadcastChat(ctx, chatId, data) {
   for (const a of list) {
     const v = chk.teams[a];
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
-    const ok = await ctx.send(chatId, renderTeam(a, v, lb[a]));
+    const ok = await ctx.send(chatId, renderTeam(a, v, lb[a], await presaleStateFor(ctx, a)));
     if (ok !== false) sent++;
   }
   for (const n of rlist) {
     const v = chk.regions && chk.regions[n];
     if (!v) { skipped++; continue; }
-    if ((await ctx.send(chatId, renderRegion(n, v))) !== false) sent++;
+    if ((await ctx.send(chatId, renderRegion(n, v, await presaleRegionFor(ctx, n)))) !== false) sent++;
   }
   return { sent, skipped };
 }
@@ -249,13 +269,13 @@ export async function broadcastAll(ctx, from = 0, data) {
     if (a.startsWith("region:")) {
       const n = a.slice(7); const rv = chk.regions && chk.regions[n];
       if (!rv) { skipped++; continue; }
-      if ((await ctx.send(chatId, renderRegion(n, rv))) !== false) sent++;
+      if ((await ctx.send(chatId, renderRegion(n, rv, await presaleRegionFor(ctx, n)))) !== false) sent++;
       continue;
     }
     const v = chk.teams[a];
     if (!v) { skipped++; continue; } // 备注被删了：先不发，不自动取消
     if (!labels.has(chatId)) labels.set(chatId, await getLabels(ctx.store, chatId));
-    if ((await ctx.send(chatId, renderTeam(a, v, labels.get(chatId)[a]))) !== false) sent++;
+    if ((await ctx.send(chatId, renderTeam(a, v, labels.get(chatId)[a], await presaleStateFor(ctx, a)))) !== false) sent++;
   }
   return { sent, skipped, next: i < jobs.length ? i : null };
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleUpdate, parseCommand, renderTeam, broadcastAll, checkTeams, BATCH, STALE_MS } from "../src/bot.mjs";
+import { handleUpdate, parseCommand, renderTeam, renderRegion, broadcastAll, checkTeams, BATCH, STALE_MS } from "../src/bot.mjs";
 
 const OWNER = 6911005579, GID = -1001234, NOW = Date.UTC(2026, 11, 9, 2, 0);
 const D6 = "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c";
@@ -31,8 +31,9 @@ test("命令：中文和拼音都认；@别的机器人不认", () => {
 });
 
 test("播报格式和用户模板一致", () => {
+  // 没给预售理财状态 = 取不到，明说暂未取到（不报假 0，也不混入总业绩）
   assert.equal(renderTeam(D6, [144610, 4710, 19958.35, 5966.4947]),
-    "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c\n总业绩（个人+伞下）144,610 U\n\n今日新增 4,710 U\n\n伞下已领 19,958.35 U\n\n团队卖出 TP 5,966.49");
+    "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c\n总业绩（个人+伞下）144,610 U\n\n今日新增 4,710 U\n\n伞下已领 19,958.35 U\n\n团队卖出 TP 5,966.49\n\n预售理财：暂未取到（单独统计，不计入总业绩）");
 });
 
 test("只有主人能授权；没备注的地址不能加；重复不重复加", async () => {
@@ -139,4 +140,25 @@ test("手动发送指定地址：不用先加入播报；没备注的提示", as
   assert.match(sent[1].t, /查不到/);
   assert.equal(parseCommand("/查 0xabc").cmd, "ceshi");
   assert.equal(await handleUpdate(gmsg("/发送 " + BA, 555), ctx), "not-owner");
+});
+
+test("播报单独附预售理财：有数/为0/取不到都明说，不混入总业绩", async () => {
+  const zero = renderTeam(D6, [100, 0, 0, 0], null, { status: "zero", isLevel1: false });
+  assert.match(zero, /预售理财：个人 0 U ｜ 伞下 0 U/);
+  assert.match(zero, /今日预售理财：0 U（0 笔）/);
+  const ok = renderTeam(D6, [100, 0, 0, 0], null, { status: "ok", entry: { isLevel1: true, personal: 100, indepLine: 400, indepTeam: 300, todayPersonal: 0, todayOrders: 0 } });
+  assert.match(ok, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
+  assert.match(ok, /总业绩（个人\+伞下）100 U/);
+  assert.match(renderRegion("TP团队", { today: 10, total: 100 }, { cumUsd: 0, dayUsd: 0, dayOrders: 0 }),
+    /预售理财（单独统计，不计入累计业绩）：累计 0 U，今日新增 0 U（0 笔）/);
+  assert.match(renderRegion("TP团队", { today: 10, total: 100 }, null), /预售理财：暂未取到/);
+  // 整点播报走 ctx.getPresale / getPresaleRegion
+  const { m, sent, ctx } = mk(teams({ regions: { "TP团队": { today: 10, total: 100 } } }));
+  m.set("subs:" + GID, [D6]); m.set("regions:" + GID, ["TP团队"]);
+  ctx.getPresale = async () => ({ status: "zero", isLevel1: true });
+  ctx.getPresaleRegion = async () => ({ cumUsd: 3100, dayUsd: 3000, dayOrders: 2 });
+  const r = await broadcastAll(ctx);
+  assert.equal(r.sent, 2);
+  assert.match(sent[0].t, /预售理财（独立）：合计 0 U/);
+  assert.match(sent[1].t, /预售理财（单独统计，不计入累计业绩）：累计 3,100 U，今日新增 3,000 U（2 笔）/);
 });

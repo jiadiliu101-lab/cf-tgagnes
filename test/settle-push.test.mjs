@@ -222,3 +222,21 @@ test("only 一级 is pushed: 二级/三级 roll up into nearest 一级 of the sa
   assert.match(t, /二级：孤儿/);
   assert.match(t, /合计（应结算）\s+独立业绩 6,000\.00\s+应结算 1,200\.00/);
 });
+
+test("结算文字末尾单独附预售理财（大区累计/当日），不参与应结算；0 明说 0，取不到明说暂未取到", () => {
+  const withP = formatSettleText(rec, { presale: { cumUsd: 16400, dayUsd: 5200, dayOrders: 10, rows: [
+    { name: "Moore团队", cumUsd: 13300, dayUsd: 2200, dayOrders: 8 },
+    { name: "TP团队", cumUsd: 3100, dayUsd: 3000, dayOrders: 2 },
+    { name: "公司账号", excludeFromTotal: true, cumUsd: 0, dayUsd: 0, dayOrders: 0 },
+  ] } });
+  assert.match(withP, /【预售理财 · 单独统计，不参与应结算】/);
+  assert.match(withP, /合计\s+累计 16,400\.00 U\s+当日新增 5,200\.00 U（10 笔）/);
+  assert.match(withP, /Moore团队\s+累计 13,300\.00 U\s+当日新增 2,200\.00 U（8 笔）/);
+  assert.match(withP, /公司账号（不计入合计）\s+累计 0\.00 U/);
+  // 应结算合计不受预售理财影响
+  assert.match(withP, /合计（应结算）\s+独立业绩 27,960\.00\s+应结算 5,592\.00/);
+  const zero = formatSettleText(rec, { presale: { cumUsd: 0, dayUsd: 0, dayOrders: 0, rows: [] } });
+  assert.match(zero, /合计\s+累计 0\.00 U\s+当日新增 0\.00 U（0 笔）/);
+  const na = formatSettleText(rec);
+  assert.match(na, /预售理财：暂未取到（单独统计，不参与应结算）/);
+});

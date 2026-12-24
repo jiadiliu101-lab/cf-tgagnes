@@ -21,3 +21,6 @@ class_name = "ReportStore"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ReportStore"]
+
+# 预售理财单独统计：需在 Cloudflare 给 tp-report-bot 设置加密变量 PRESALE_SOURCE_URL / PRESALE_SOURCE_TOKEN
+# （与主 Worker cf-tgagnes 相同的值，不要写进本文件）。未设置时播报显示「预售理财：暂未取到」。

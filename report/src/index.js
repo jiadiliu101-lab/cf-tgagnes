@@ -4,6 +4,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { handleUpdate, broadcastAll } from "./bot.mjs";
 import { handleSrv, kvDump, kvLoad, srvGate } from "../../src/srv.mjs";
+import { resolvePresaleState } from "../../src/presale-client.mjs";
+import { fetchPresaleDailyOverview } from "../../src/tp-daily-report.mjs";
+
+const REGION_ID = { "TP团队": "tp", "Moore团队": "moore", "公司账号": "company" };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,10 +59,25 @@ export class ReportStore extends DurableObject {
     return false;
   }
 
+  // 预售理财（单独统计）：读加密变量 PRESALE_SOURCE_URL + PRESALE_SOURCE_TOKEN（须在 tp-report-bot 上同样设置，
+  // 未设置/取不到时播报里明说暂未取到，不报假 0）。bundle/spine 在 presale-client 内缓存 60 秒。
+  async getPresaleRegion(name) {
+    const date = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); // 北京时间今日
+    const c = this.presaleOverview;
+    if (!c || c.date !== date || Date.now() - c.at > 60 * 1000) {
+      this.presaleOverview = { date, at: Date.now(), data: await fetchPresaleDailyOverview(this.env, date).catch(() => null) };
+    }
+    const ov = this.presaleOverview.data;
+    if (!ov || !Array.isArray(ov.rows)) return null;
+    return ov.rows.find((r) => r.name === name || r.id === REGION_ID[name]) || null;
+  }
+
   ctxObj() {
     return {
       store: this.ctx.storage, env: this.env,
       getTeams: () => this.getTeams(),
+      getPresale: (addr) => resolvePresaleState(this.env, addr).catch(() => ({ status: "unavailable" })),
+      getPresaleRegion: (name) => this.getPresaleRegion(name),
       send: (c, t, r) => this.send(c, t, r),
       botUsername: () => this.botUsername(),
       now: () => Date.now(),

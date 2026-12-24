@@ -138,10 +138,13 @@ export function render(model = {}, _opts = {}) {
     n += 1;
   }
 
+  // 预售理财始终单独成段：为 0 明说 0，取不到（presale=null）明说暂未取到，绝不混入总业绩。
   const p = model.presale;
-  if (p && (Number(p.cumUsd || 0) > 0 || Number(p.dayUsd || 0) > 0 || Number(p.dayOrders || 0) > 0)) {
-    parts.push('');
-    parts.push(`${n}. 预售理财业绩（单独统计，不计入总业绩）`);
+  parts.push('');
+  parts.push(`${n}. 预售理财业绩（单独统计，不计入总业绩）`);
+  if (!p) {
+    parts.push('- 预售理财：暂未取到');
+  } else {
     parts.push(`- 累计预售理财：${fmtUsdt(p.cumUsd)} U（当日新增 ${fmtUsdt(p.dayUsd)} U${countSuffix(p.dayOrders)}）`);
     for (const row of Array.isArray(p.rows) ? p.rows : []) {
       const label = row.excludeFromTotal ? `${row.name}（不计入合计）` : row.name;
