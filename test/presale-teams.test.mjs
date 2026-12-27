@@ -33,7 +33,11 @@ function mockFetch({ overviewOk = true, bundleOk = true } = {}) {
     }
     if (u.includes("/api/deposits")) {
       if (!bundleOk) return json({}, false);
-      return json({ summary: { totalAmountUsd: 16500, validOrders: 10, uniqueAddresses: 3, todayAmountUsd: 600, todayOrders: 1 }, items: [] });
+      const bjToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      return json({
+        summary: { totalAmountUsd: 16500, validOrders: 10, uniqueAddresses: 3, todayAmountUsd: 600, todayOrders: 1 },
+        items: [{ address: A115, amountUsd: 600, date: bjToday, status: "valid" }],
+      });
     }
     if (u.includes("/api/member-areas")) {
       if (!bundleOk) return json({}, false);
@@ -46,6 +50,9 @@ function mockFetch({ overviewOk = true, bundleOk = true } = {}) {
           { address: A2, personal_invest_usd: 3100, team_perf_usd: 0, line_perf_usd: 3100 },
         ],
       });
+    }
+    if (u.includes("/tree.json")) {
+      return json({ rows: [[A115, ""], [A113, ""], [A2, ""]] });
     }
     if (u.endsWith("/regions.json")) {
       return json({
@@ -67,6 +74,12 @@ test("presale teams: region rows from overview, systems independent, no addresse
   assert.equal(data.systems["1949"], 7200); // 8100 - 900 独立口径
   assert.equal(data.systems["杨总"], 3100);
   assert.equal(data.systems["蓝海"], null); // spine 里没有该体系：明说取不到，不编 0
+  // 今日理财：大区取 overview 当日数（理财网体口径），体系取独立伞下今日归属
+  assert.equal(data.todayTotalUsd, 600);
+  assert.deepEqual(data.todayTeams, { tp: 0, moore: 600, company: 0 });
+  assert.equal(data.todaySystems["1949"], 600);
+  assert.equal(data.todaySystems["杨总"], 0);
+  assert.equal(data.todaySystems["蓝海"], null);
   assert.ok(!JSON.stringify(data).includes("0x"));
   assert.ok(!JSON.stringify(data).includes("example.test"));
 });
@@ -77,8 +90,11 @@ test("presale teams: upstream down -> nulls, never fake zero", async () => {
     date: "2026-12-27",
   });
   assert.equal(data.totalUsd, null);
+  assert.equal(data.todayTotalUsd, null);
   assert.deepEqual(data.teams, { tp: null, moore: null, company: null });
+  assert.deepEqual(data.todayTeams, { tp: null, moore: null, company: null });
   assert.equal(data.systems["1949"], null);
+  assert.equal(data.todaySystems["1949"], null);
 });
 
 test("presale teams endpoint: fail closed without key, ok with key", async () => {
@@ -93,4 +109,6 @@ test("presale teams endpoint: fail closed without key, ok with key", async () =>
   const body = await ok.json();
   assert.equal(body.teams.tp, 3100);
   assert.equal(body.systems["1949"], 7200);
+  assert.equal(body.todayTeams.moore, 600);
+  assert.equal(body.todaySystems["1949"], 600);
 });
