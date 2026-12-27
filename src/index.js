@@ -17,6 +17,7 @@ import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runPresaleDepositWatch, PRESALE_DEPOSITS_PATH } from "./presale-deposit-watch.mjs";
 import { presaleConfig } from "./presale-client.mjs";
+import { handlePresaleTeams } from "./presale-teams.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { isFundsDispatchCron, runFundsDispatch, isAirdropDispatchCron, runAirdropDispatch } from "./funds-dispatch.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
@@ -163,6 +164,12 @@ export default {
       if (env.TP_NOTES_TOKEN) h["X-Edit-Token"] = env.TP_NOTES_TOKEN;
       const r = await fetch(base + "/api/notes", { headers: h, cf: { cacheTtl: 0 } });
       return new Response(await r.text(), { status: r.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    }
+
+    // 群快速查业绩补理财：只回大区/体系理财合计，理财上游令牌留本 Worker 不下发。
+    // 必须带 x-presale-teams-key（加密变量 PRESALE_TEAMS_KEY），未配置直接 403。
+    if (request.method === "GET" && url.pathname === "/tp/presale-teams") {
+      return handlePresaleTeams(request, env);
     }
 
     if (request.method === "POST" && url.pathname === "/webhook") {
