@@ -10,12 +10,16 @@ let cache = { key: "", at: 0, data: null };
 let inflight = null;
 let spineCache = { key: "", at: 0, data: null };
 let spineInflight = null;
+let refCache = { key: "", at: 0, data: null };
+let refInflight = null;
 
 export function clearPresaleCache() {
   cache = { key: "", at: 0, data: null };
   inflight = null;
   spineCache = { key: "", at: 0, data: null };
   spineInflight = null;
+  refCache = { key: "", at: 0, data: null };
+  refInflight = null;
 }
 
 export function presaleConfig(env) {
@@ -123,6 +127,126 @@ export async function fetchRegionsSpine(env, { fetchImpl, timeoutMs = PRESALE_TI
     }
   }
   return run;
+}
+
+
+/**
+ * 链上上级链索引（看板 tree.json 紧凑版：rows 为 [address, referrer, ...] 数组，
+ * 也兼容对象行）。只用于把今日理财订单归到查询地址的伞下：
+ * 理财上游没有「今日伞下」字段、也没有财务网体父子关系，今日金额只能按
+ * 订单地址的链上上级链归属（与结算附页结算日金额同一口径）；理财网体
+ * 重排过的线，今日独立伞下可能与财务面板当日独立有偏差，累计口径不受影响。
+ */
+export function buildReferrerMap(treeJson) {
+  if (!treeJson || !Array.isArray(treeJson.rows) || !treeJson.rows.length) return null;
+  const map = new Map();
+  for (const r of treeJson.rows) {
+    const a = String((Array.isArray(r) ? r[0] : r && r.address) || "").trim().toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(a)) continue;
+    const ref = String((Array.isArray(r) ? r[1] : r && r.referrer) || "").trim().toLowerCase();
+    map.set(a, /^0x[0-9a-f]{40}$/.test(ref) ? ref : "");
+  }
+  return map.size ? map : null;
+}
+
+export async function fetchReferrerMap(env, { fetchImpl, timeoutMs = PRESALE_TIMEOUT_MS, force = false } = {}) {
+  const key = dashBase(env);
+  const useCache = !fetchImpl && !force;
+  if (useCache && refCache.data && refCache.key === key && Date.now() - refCache.at < PRESALE_CACHE_TTL_MS) {
+    return refCache.data;
+  }
+  if (useCache && refInflight) return refInflight;
+  const f = fetchImpl || globalThis.fetch;
+  const run = (async () => {
+    const j = await safeGetJson(f, `${key}/tree.json`, { Accept: "application/json" }, timeoutMs);
+    const map = buildReferrerMap(j);
+    if (map && useCache) refCache = { key, at: Date.now(), data: map };
+    return map;
+  })();
+  if (useCache) {
+    refInflight = run;
+    try {
+      return await run;
+    } finally {
+      refInflight = null;
+    }
+  }
+  return run;
+}
+
+/**
+ * 今日预售理财归属：本人 / 伞下（或一级独立伞下）/ 合计，含笔数。
+ * - nextAddress（一级理财网体下一节点）本人及其链上伞下的今日订单不算进独立伞下。
+ * - 归属查不清（上级链索引取不到、买家不在链上索引、订单明细与汇总笔数对不上）
+ *   时 todayTeamKnown=false、todayTeam=null，卡片明说「伞下暂未取到」，绝不报假 0。
+ * - 今天全站没有订单、或只有本人订单时，伞下 0 是确知的，不需要上级链索引。
+ */
+export function todayPresaleAttribution(bundle, addr, { referrerMap = null, nextAddress = null } = {}) {
+  const a = String(addr || "").toLowerCase();
+  const next = nextAddress ? String(nextAddress).toLowerCase() : null;
+  const byAddress = (bundle && bundle.byAddress) || {};
+  const self = byAddress[a] || {};
+  const todayPersonal = num(self.todayPersonal);
+  const todayOrders = num(self.todayOrders);
+  const buyers = Object.entries(byAddress).filter(
+    ([, r]) => r && (num(r.todayOrders) > 0 || num(r.todayPersonal) > 0),
+  );
+  const unknown = {
+    todayPersonal, todayOrders,
+    todayTeam: null, todayTeamOrders: null, todayLine: null, todayLineOrders: null,
+    todayTeamKnown: false,
+  };
+  // 汇总今日笔数比订单明细多：明细不完整，伞下归属不可信。
+  const summaryOrders = bundle && bundle.summary ? num(bundle.summary.todayOrders) : 0;
+  const detailOrders = buyers.reduce((sum, [, r]) => sum + num(r.todayOrders), 0);
+  if (summaryOrders > detailOrders) return unknown;
+
+  const others = buyers.filter(([b]) => b !== a && b !== next);
+  if (!others.length) {
+    return {
+      todayPersonal, todayOrders,
+      todayTeam: 0, todayTeamOrders: 0,
+      todayLine: todayPersonal, todayLineOrders: todayOrders,
+      todayTeamKnown: true,
+    };
+  }
+  if (!referrerMap) return unknown;
+
+  let team = 0;
+  let teamOrders = 0;
+  for (const [buyer, r] of others) {
+    if (!referrerMap.has(buyer)) return unknown;
+    let underAddr = false;
+    let underNext = false;
+    const seen = new Set();
+    let cur = buyer;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      if (cur === a) underAddr = true;
+      if (next && cur === next) underNext = true;
+      if (!referrerMap.has(cur)) return unknown;
+      cur = referrerMap.get(cur);
+    }
+    if (underAddr && !underNext) {
+      team += num(r.todayPersonal);
+      teamOrders += num(r.todayOrders);
+    }
+  }
+  team = Math.round(team * 10000) / 10000;
+  return {
+    todayPersonal, todayOrders,
+    todayTeam: team, todayTeamOrders: teamOrders,
+    todayLine: Math.round((todayPersonal + team) * 10000) / 10000,
+    todayLineOrders: todayOrders + teamOrders,
+    todayTeamKnown: true,
+  };
+}
+
+function bundleHasOtherTodayBuyers(bundle, addr) {
+  const a = String(addr || "").toLowerCase();
+  return Object.entries((bundle && bundle.byAddress) || {}).some(
+    ([b, r]) => b !== a && r && (num(r.todayOrders) > 0 || num(r.todayPersonal) > 0),
+  );
 }
 
 export function buildPresaleBundle(depositsJson, areasJson) {
@@ -317,7 +441,20 @@ export const FINANCE_SPINE_NEXT_OVERRIDES = {
   "0xac4528655611f062cd0f36fd2e456a776a9dcac2": "0x222779ee8eb3ec00ff8be3dbd0ba5d092a1e21ec", // #101 -> #200
 };
 
-export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}) {
+
+/** 一级地址在理财网体里的下一节点地址（overrides 优先，其次 regions spine）。 */
+export function financeNextAddress(spine, addr) {
+  const a = String(addr || "").toLowerCase();
+  if (FINANCE_SPINE_NEXT_OVERRIDES[a]) return FINANCE_SPINE_NEXT_OVERRIDES[a];
+  const sRow = spine && spine.byAddr ? spine.byAddr.get(a) : null;
+  if (sRow && sRow.nextUnder && sRow.nextId != null && spine.byId) {
+    const nxt = spine.byId.get(sRow.nextId);
+    if (nxt) return nxt.addressLc;
+  }
+  return null;
+}
+
+export function presaleForAddress(bundle, addr, { spine = null, note = "", referrerMap = null } = {}) {
   if (!bundle || !bundle.byAddress || !addr) return null;
   const a = String(addr).toLowerCase();
   const row = bundle.byAddress[a] || null;
@@ -328,17 +465,11 @@ export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}
       return null;
     }
     const ownLine = num(row.line || (row.personal + row.team));
+    const nextAddress = financeNextAddress(spine, a);
     let nextLine = 0;
-    const ovNext = FINANCE_SPINE_NEXT_OVERRIDES[a];
-    if (ovNext) {
-      const nxtEntry = bundle.byAddress[ovNext];
+    if (nextAddress) {
+      const nxtEntry = bundle.byAddress[nextAddress];
       if (nxtEntry) nextLine = num(nxtEntry.line || (nxtEntry.personal + nxtEntry.team));
-    } else if (sRow.nextUnder && sRow.nextId != null && spine.byId) {
-      const nxt = spine.byId.get(sRow.nextId);
-      const nxtEntry = nxt && bundle.byAddress[nxt.addressLc];
-      if (nxtEntry) {
-        nextLine = num(nxtEntry.line || (nxtEntry.personal + nxtEntry.team));
-      }
     }
     const indepLine = Math.max(0, +(ownLine - nextLine).toFixed(4));
     const indepTeam = Math.max(0, +(indepLine - row.personal).toFixed(4));
@@ -348,8 +479,8 @@ export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}
       indepLine,
       indepTeam,
       nextLine,
-      todayPersonal: row.todayPersonal,
-      todayOrders: row.todayOrders,
+      nextAddress,
+      ...todayPresaleAttribution(bundle, a, { referrerMap, nextAddress }),
       orders: row.orders,
     };
   }
@@ -359,7 +490,7 @@ export function presaleForAddress(bundle, addr, { spine = null, note = "" } = {}
 
   if (!row) return null;
   if (row.personal <= 0 && row.team <= 0 && row.line <= 0 && row.todayPersonal <= 0) return null;
-  return { isLevel1: false, ...row };
+  return { isLevel1: false, ...row, ...todayPresaleAttribution(bundle, a, { referrerMap }) };
 }
 
 export async function resolvePresaleForAddress(env, addr, opts = {}) {
@@ -369,7 +500,10 @@ export async function resolvePresaleForAddress(env, addr, opts = {}) {
     fetchRegionsSpine(env, opts).catch(() => null),
   ]);
   if (!bundle) return null;
-  return presaleForAddress(bundle, addr, { spine, note: opts.note || "" });
+  const referrerMap = bundleHasOtherTodayBuyers(bundle, addr)
+    ? await fetchReferrerMap(env, opts).catch(() => null)
+    : null;
+  return presaleForAddress(bundle, addr, { spine, note: opts.note || "", referrerMap });
 }
 
 /**
@@ -385,12 +519,43 @@ export async function resolvePresaleState(env, addr, opts = {}) {
     fetchRegionsSpine(env, opts).catch(() => null),
   ]);
   if (!bundle || bundle.complete === false) return { status: "unavailable" };
-  const entry = presaleForAddress(bundle, addr, { spine, note: opts.note || "" });
+  const referrerMap = bundleHasOtherTodayBuyers(bundle, addr)
+    ? await fetchReferrerMap(env, opts).catch(() => null)
+    : null;
+  const entry = presaleForAddress(bundle, addr, { spine, note: opts.note || "", referrerMap });
   if (entry) return { status: "ok", entry };
   // 一级地址但 spine 没取到：分不清独立口径，宁可说暂未取到，也不报伞下数或假 0。
   if (!spine && isLevel1NoteText(opts.note)) return { status: "unavailable" };
   const a = String(addr || "").toLowerCase();
-  return { status: "zero", isLevel1: !!(spine && spine.byAddr && spine.byAddr.has(a)) };
+  const isLevel1 = !!(spine && spine.byAddr && spine.byAddr.has(a));
+  // 累计为 0 也要带今日归属：伞下今天刚买、累计还没刷新时，今日新增不能报假 0。
+  const nextAddress = isLevel1 ? financeNextAddress(spine, a) : null;
+  return {
+    status: "zero", isLevel1,
+    ...todayPresaleAttribution(bundle, a, { referrerMap, nextAddress }),
+  };
+}
+
+/**
+ * 今日新增一行：合计（本人 + 伞下/独立伞下），金额和笔数都拆开。
+ * 伞下归属查不清时明说暂未取到，只报本人确知部分，绝不把伞下写成 0。
+ */
+function todayPresaleLine(entry, { isZh = true, isLevel1 = false } = {}) {
+  const personal = num(entry && entry.todayPersonal);
+  const personalOrders = num(entry && entry.todayOrders);
+  const teamLabel = isZh ? (isLevel1 ? "独立伞下" : "伞下") : (isLevel1 ? "Subtree" : "Team");
+  if (!entry || entry.todayTeamKnown !== true || entry.todayTeam == null) {
+    return isZh
+      ? `今日新增预售理财：本人 ${fmtU(personal)} U（${fmtN(personalOrders)} 笔）｜${teamLabel}暂未取到`
+      : `Today presale: Personal ${fmtU(personal)} U (${fmtN(personalOrders)}) | ${teamLabel} unavailable`;
+  }
+  const team = num(entry.todayTeam);
+  const teamOrders = num(entry.todayTeamOrders);
+  const line = entry.todayLine != null ? num(entry.todayLine) : personal + team;
+  const lineOrders = entry.todayLineOrders != null ? num(entry.todayLineOrders) : personalOrders + teamOrders;
+  return isZh
+    ? `今日新增预售理财：合计 ${fmtU(line)} U（${fmtN(lineOrders)} 笔）（本人 ${fmtU(personal)} U（${fmtN(personalOrders)} 笔）｜${teamLabel} ${fmtU(team)} U（${fmtN(teamOrders)} 笔））`
+    : `Today presale: Total ${fmtU(line)} U (${fmtN(lineOrders)}) (Personal ${fmtU(personal)} U (${fmtN(personalOrders)}) | ${teamLabel} ${fmtU(team)} U (${fmtN(teamOrders)}))`;
 }
 
 /**
@@ -398,15 +563,17 @@ export async function resolvePresaleState(env, addr, opts = {}) {
  * - Level-1 address (entry.isLevel1 === true): prints INDEPENDENT presale ONLY (never raw umbrella).
  * - Other addresses: prints standalone umbrella presale (NEVER merged into on-chain totals).
  * - entry 为 { status: "zero" } 时明说 0 U；{ status: "unavailable" } 时明说暂未取到。
- * - 今日预售理财也始终明说，为 0 显示 0 U（0 笔）。
+ * - 今日新增始终明说并拆本人/伞下/合计（含笔数）；为 0 显示 0，伞下归属
+ *   查不清时明说暂未取到，不报假 0。旧口径只报本人今日，伞下今天买的看不到。
  */
 export function appendPresaleLines(text, entry, { isZh = true } = {}) {
-  if (!text || !entry) return text;
+  if (!entry) return text;
   const extra = [];
 
   if (entry.status === "unavailable") {
     extra.push(isZh ? "预售理财：暂未取到（单独统计，不计入总业绩）" : "Presale: temporarily unavailable (counted separately)");
-    return `${text}\n${extra.join("\n")}`;
+    extra.push(isZh ? "今日新增预售理财：暂未取到" : "Today presale: temporarily unavailable");
+    return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
   if (entry.status === "zero") {
     if (entry.isLevel1) {
@@ -416,20 +583,21 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     } else {
       extra.push(isZh ? "预售理财：个人 0 U ｜ 伞下 0 U" : "Presale: Personal 0 U | Team 0 U");
     }
-    extra.push(isZh ? "今日预售理财：0 U（0 笔）" : "Today presale: 0 U (0)");
-    return `${text}\n${extra.join("\n")}`;
+    // zero 状态带今日归属时按归属报；没带（旧调用方）时今日确知为 0。
+    const zeroEntry = entry.todayTeamKnown === undefined
+      ? { todayPersonal: 0, todayOrders: 0, todayTeam: 0, todayTeamOrders: 0, todayLine: 0, todayLineOrders: 0, todayTeamKnown: true }
+      : entry;
+    extra.push(todayPresaleLine(zeroEntry, { isZh, isLevel1: !!entry.isLevel1 }));
+    return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
   if (entry.status === "ok" && entry.entry) entry = entry.entry;
 
   if (entry.isLevel1) {
-    if (isZh) {
-      extra.push(`预售理财（独立）：合计 ${fmtU(entry.indepLine)} U（本人 ${fmtU(entry.personal)} U ｜ 独立伞下 ${fmtU(entry.indepTeam)} U）`);
-      extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
-    } else {
-      extra.push(`Presale (independent): Total ${fmtU(entry.indepLine)} U (Personal ${fmtU(entry.personal)} U | Subtree ${fmtU(entry.indepTeam)} U)`);
-      extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
-    }
-    return `${text}\n${extra.join("\n")}`;
+    extra.push(isZh
+      ? `预售理财（独立）：合计 ${fmtU(entry.indepLine)} U（本人 ${fmtU(entry.personal)} U ｜ 独立伞下 ${fmtU(entry.indepTeam)} U）`
+      : `Presale (independent): Total ${fmtU(entry.indepLine)} U (Personal ${fmtU(entry.personal)} U | Subtree ${fmtU(entry.indepTeam)} U)`);
+    extra.push(todayPresaleLine(entry, { isZh, isLevel1: true }));
+    return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
 
   if (isZh) {
@@ -438,17 +606,15 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
       line += ` ｜ 大区 ${fmtU(entry.bigArea)} U ｜ 小区 ${fmtU(entry.smallArea)} U`;
     }
     extra.push(line);
-    extra.push(`今日预售理财：${fmtU(entry.todayPersonal)} U（${fmtN(entry.todayOrders)} 笔）`);
   } else {
     let line = `Presale: Personal ${fmtU(entry.personal)} U | Team ${fmtU(entry.team)} U`;
     if (entry.bigArea > 0 || entry.smallArea > 0) {
       line += ` | Big ${fmtU(entry.bigArea)} U | Small ${fmtU(entry.smallArea)} U`;
     }
     extra.push(line);
-    extra.push(`Today presale: ${fmtU(entry.todayPersonal)} U (${fmtN(entry.todayOrders)})`);
   }
-
-  return `${text}\n${extra.join("\n")}`;
+  extra.push(todayPresaleLine(entry, { isZh, isLevel1: false }));
+  return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
 }
 
 export async function appendPresaleToCard(env, addr, text, opts = {}) {
