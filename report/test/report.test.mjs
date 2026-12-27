@@ -33,7 +33,7 @@ test("命令：中文和拼音都认；@别的机器人不认", () => {
 test("播报格式和用户模板一致", () => {
   // 没给预售理财状态 = 取不到，明说暂未取到（不报假 0，也不混入总业绩）
   assert.equal(renderTeam(D6, [144610, 4710, 19958.35, 5966.4947]),
-    "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c\n总业绩（个人+伞下）144,610 U\n\n今日新增 4,710 U\n\n伞下已领 19,958.35 U\n\n团队卖出 TP 5,966.49\n\n预售理财：暂未取到（单独统计，不计入总业绩）");
+    "0xd6eb73ea5441b7a165f8f7c6738ae78511d9571c\n总业绩（个人+伞下）144,610 U\n\n今日新增 4,710 U\n\n伞下已领 19,958.35 U\n\n团队卖出 TP 5,966.49\n\n预售理财：暂未取到（单独统计，不计入总业绩）\n今日新增预售理财：暂未取到");
 });
 
 test("只有主人能授权；没备注的地址不能加；重复不重复加", async () => {
@@ -145,9 +145,10 @@ test("手动发送指定地址：不用先加入播报；没备注的提示", as
 test("播报单独附预售理财：有数/为0/取不到都明说，不混入总业绩", async () => {
   const zero = renderTeam(D6, [100, 0, 0, 0], null, { status: "zero", isLevel1: false });
   assert.match(zero, /预售理财：个人 0 U ｜ 伞下 0 U/);
-  assert.match(zero, /今日预售理财：0 U（0 笔）/);
-  const ok = renderTeam(D6, [100, 0, 0, 0], null, { status: "ok", entry: { isLevel1: true, personal: 100, indepLine: 400, indepTeam: 300, todayPersonal: 0, todayOrders: 0 } });
+  assert.match(zero, /今日新增预售理财：合计 0 U（0 笔）（本人 0 U（0 笔）｜伞下 0 U（0 笔））/);
+  const ok = renderTeam(D6, [100, 0, 0, 0], null, { status: "ok", entry: { isLevel1: true, personal: 100, indepLine: 400, indepTeam: 300, todayPersonal: 0, todayOrders: 0, todayTeam: 200, todayTeamOrders: 1, todayLine: 200, todayLineOrders: 1, todayTeamKnown: true } });
   assert.match(ok, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
+  assert.match(ok, /今日新增预售理财：合计 200 U（1 笔）（本人 0 U（0 笔）｜独立伞下 200 U（1 笔））/);
   assert.match(ok, /总业绩（个人\+伞下）100 U/);
   assert.match(renderRegion("TP团队", { today: 10, total: 100 }, { cumUsd: 0, dayUsd: 0, dayOrders: 0 }),
     /预售理财（单独统计，不计入累计业绩）：累计 0 U，今日新增 0 U（0 笔）/);

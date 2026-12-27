@@ -6,6 +6,8 @@ import {
   fetchPresaleBundle,
   buildRegionsSpine,
   presaleForAddress,
+  buildReferrerMap,
+  todayPresaleAttribution,
   appendPresaleLines,
   appendPresaleToCard,
 } from "../src/presale-client.mjs";
@@ -107,9 +109,21 @@ test("appendPresaleLines adds presale breakdown and combined totals cleanly", ()
     smallArea: 300,
     todayPersonal: 300,
     todayOrders: 1,
+    todayTeam: 500,
+    todayTeamOrders: 2,
+    todayLine: 800,
+    todayLineOrders: 3,
+    todayTeamKnown: true,
   });
   assert.match(out, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
-  assert.match(out, /今日预售理财：300 U（1 笔）/);
+  assert.match(out, /今日新增预售理财：合计 800 U（3 笔）（本人 300 U（1 笔）｜伞下 500 U（2 笔））/);
+  // 伞下归属查不清：明说暂未取到，绝不把伞下写成 0
+  const unknownOut = appendPresaleLines(card, {
+    personal: 300, team: 900, line: 1200, todayPersonal: 300, todayOrders: 1,
+    todayTeam: null, todayTeamOrders: null, todayLine: null, todayLineOrders: null, todayTeamKnown: false,
+  });
+  assert.match(unknownOut, /今日新增预售理财：本人 300 U（1 笔）｜伞下暂未取到/);
+  assert.doesNotMatch(unknownOut, /伞下 0 U（0 笔）/);
   assert.doesNotMatch(out, /总业绩（含预售理财）|private-vault/);
 });
 
@@ -140,6 +154,7 @@ test("level-1 spine address replies with INDEPENDENT presale ONLY (never raw umb
   const card = `地址：${L1_TOP}\n个人入金：合计 1,000 U（1000U股东 1,000 + 认购 0）\n伞下入金：合计 5,000 U（1000U股东 5,000 + 认购 0）`;
   const topOut = appendPresaleLines(card, eTop);
   assert.match(topOut, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
+  assert.match(topOut, /今日新增预售理财：合计 0 U（0 笔）（本人 0 U（0 笔）｜独立伞下 0 U（0 笔））/);
   assert.doesNotMatch(topOut, /大区|小区|伞下 900|总业绩（含预售理财）/);
 
   // Fail closed when spine missing and note is level-1
@@ -227,8 +242,9 @@ test("tp.js formatSummary, formatAddress, and execTool include presale when conf
   assert.match(withSum, /预售理财（单独统计）：6,100 USDT（37 笔 \/ 29 个地址；今日 2 笔 \/ 300 USDT）/);
   assert.match(withSum, /新增业绩 500 USDT（认购 500 \+ 1000U 0）/);
 
-  const addrText = formatAddress({ address: ADDR_1, personalUsdt: 1000, personalSubUsdt: 0, personalNodeUsdt: 1000, teamUsdt: 2000 }, "测试", { personal: 300, team: 900, line: 1200, bigArea: 600, smallArea: 300 });
+  const addrText = formatAddress({ address: ADDR_1, personalUsdt: 1000, personalSubUsdt: 0, personalNodeUsdt: 1000, teamUsdt: 2000 }, "测试", { personal: 300, team: 900, line: 1200, bigArea: 600, smallArea: 300, todayPersonal: 100, todayOrders: 1, todayTeam: 200, todayTeamOrders: 1, todayLine: 300, todayLineOrders: 2, todayTeamKnown: true });
   assert.match(addrText, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
+  assert.match(addrText, /今日新增预售理财：合计 300 U（2 笔）（本人 100 U（1 笔）｜伞下 200 U（1 笔））/);
   assert.doesNotMatch(addrText, /总业绩（含预售理财）/);
 
   // execTool get_presale_summary fails closed when unset
@@ -338,7 +354,7 @@ test("handleAgnesQueryUpdate appends presale on authorized card and NEVER calls 
       fetchImpl: async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
     });
     assert.match(zeroCard, /预售理财：个人 0 U ｜ 伞下 0 U/);
-    assert.match(zeroCard, /今日预售理财：0 U（0 笔）/);
+    assert.match(zeroCard, /今日新增预售理财：合计 0 U（0 笔）（本人 0 U（0 笔）｜伞下 0 U（0 笔））/);
     // 取不到（上游失败）：明说暂未取到，绝不报假 0
     const naCard = await appendPresaleToCard(env, ADDR_2, "base text", {
       fetchImpl: async () => new Response("boom", { status: 502 }),
@@ -374,5 +390,96 @@ test("member-areas 分页拉全：第二页地址不误报 0；分页中途失�
   assert.equal(presaleForAddress(bundle, ADDR_1).personal, 300);
   const broken = await fetchPresaleBundle(env, { fetchImpl: mkFetch(true) });
   assert.equal(broken.complete, false);
+  clearPresaleCache();
+});
+
+
+test("今日新增拆本人/伞下/合计：一级独立伞下排除下一节点及其伞下，查不清不报假 0", () => {
+  const ROOT = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const CHILD = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const GRAND = "0xcccccccccccccccccccccccccccccccccccccccc";
+  const NEXT = "0xdddddddddddddddddddddddddddddddddddddddd";
+  const NEXT_CHILD = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  const OUTSIDE = "0xffffffffffffffffffffffffffffffffffffffff";
+  // 链上上级链：GRAND -> CHILD -> ROOT；NEXT_CHILD -> NEXT -> ROOT；OUTSIDE 无上级
+  const referrerMap = buildReferrerMap({ rows: [
+    [ROOT, ""], [CHILD, ROOT], [GRAND, CHILD],
+    [NEXT, ROOT], [NEXT_CHILD, NEXT], [OUTSIDE, ""],
+  ]});
+  const row = (todayPersonal, todayOrders) => ({
+    personal: 0, team: 0, line: 0, todayPersonal, todayOrders, orders: todayOrders,
+  });
+  const bundle = {
+    summary: { todayOrders: 7 },
+    byAddress: {
+      [ROOT]: row(100, 1),
+      [CHILD]: row(200, 1),
+      [GRAND]: row(300, 2),
+      [NEXT]: row(400, 1),
+      [NEXT_CHILD]: row(500, 1),
+      [OUTSIDE]: row(600, 1),
+    },
+  };
+
+  // 普通伞下：CHILD+GRAND+NEXT+NEXT_CHILD = 1400 / 5 笔；合计 1500 / 6 笔
+  const normal = todayPresaleAttribution(bundle, ROOT, { referrerMap });
+  assert.equal(normal.todayTeamKnown, true);
+  assert.equal(normal.todayTeam, 1400);
+  assert.equal(normal.todayTeamOrders, 5);
+  assert.equal(normal.todayLine, 1500);
+  assert.equal(normal.todayLineOrders, 6);
+
+  // 一级独立伞下：排除 NEXT 本人及其伞下，只剩 CHILD+GRAND = 500 / 3 笔
+  const indep = todayPresaleAttribution(bundle, ROOT, { referrerMap, nextAddress: NEXT });
+  assert.equal(indep.todayTeam, 500);
+  assert.equal(indep.todayTeamOrders, 3);
+  assert.equal(indep.todayLine, 600);
+
+  // 上级链索引取不到 / 买家不在索引 / 明细笔数对不上汇总：都判查不清
+  assert.equal(todayPresaleAttribution(bundle, ROOT, {}).todayTeamKnown, false);
+  const missingBuyer = { summary: { todayOrders: 1 }, byAddress: { [CHILD]: row(200, 1) } };
+  assert.equal(todayPresaleAttribution(missingBuyer, ROOT, { referrerMap: new Map([[ROOT, ""]]) }).todayTeamKnown, false);
+  const shortDetail = { summary: { todayOrders: 9 }, byAddress: { [ROOT]: row(100, 1) } };
+  assert.equal(todayPresaleAttribution(shortDetail, ROOT, { referrerMap }).todayTeamKnown, false);
+
+  // 今天只有本人订单：伞下 0 确知，不需要上级链索引
+  const selfOnly = { summary: { todayOrders: 1 }, byAddress: { [ROOT]: row(100, 1) } };
+  const selfAttr = todayPresaleAttribution(selfOnly, ROOT, {});
+  assert.equal(selfAttr.todayTeamKnown, true);
+  assert.equal(selfAttr.todayTeam, 0);
+});
+
+test("客服卡片今日新增带伞下：累计为 0 但伞下今天买了也不报假 0", async () => {
+  clearPresaleCache();
+  const ROOT = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const CHILD = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const todayStr = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const env = {
+    PRESALE_SOURCE_URL: FAKE_BASE, PRESALE_SOURCE_TOKEN: FAKE_TOKEN,
+    TP_DASHBOARD_URL: "https://dash.example.test",
+  };
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.pathname === "/api/deposits") {
+      return new Response(JSON.stringify({
+        summary: { totalAmountUsd: "200", validOrders: 1, uniqueAddresses: 1, todayAmountUsd: "200", todayOrders: 1 },
+        items: [{ address: CHILD, amountUsd: "200", date: todayStr, status: "释放中" }],
+      }), { status: 200 });
+    }
+    if (u.pathname === "/api/member-areas") {
+      return new Response(JSON.stringify({
+        summary: { total_members: 2, perf_members: 1 },
+        items: [{ address: CHILD, personal_invest_usd: "200", team_perf_usd: "0", line_perf_usd: "200", big_area_perf_usd: "0", small_area_perf_usd: "0" }],
+      }), { status: 200 });
+    }
+    if (u.pathname === "/regions.json") return new Response(JSON.stringify({ rows: [] }), { status: 200 });
+    if (u.pathname === "/tree.json") {
+      return new Response(JSON.stringify({ rows: [[ROOT, ""], [CHILD, ROOT]] }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  const card = await appendPresaleToCard(env, ROOT, "base text", { fetchImpl });
+  assert.match(card, /预售理财：个人 0 U ｜ 伞下 0 U/);
+  assert.match(card, /今日新增预售理财：合计 200 U（1 笔）（本人 0 U（0 笔）｜伞下 200 U（1 笔））/);
   clearPresaleCache();
 });
