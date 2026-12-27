@@ -473,7 +473,12 @@ test("客服卡片今日新增带伞下：累计为 0 但伞下今天买了也�
       }), { status: 200 });
     }
     if (u.pathname === "/regions.json") return new Response(JSON.stringify({ rows: [] }), { status: 200 });
+    // 根目录 tree.json 只有旧合约子集（这里故意不含 CHILD），完整上级链在 all/tree.json；
+    // 若误读根目录，今日伞下会被判「暂未取到」。
     if (u.pathname === "/tree.json") {
+      return new Response(JSON.stringify({ rows: [[ROOT, ""]] }), { status: 200 });
+    }
+    if (u.pathname === "/all/tree.json") {
       return new Response(JSON.stringify({ rows: [[ROOT, ""], [CHILD, ROOT]] }), { status: 200 });
     }
     return new Response("{}", { status: 200 });

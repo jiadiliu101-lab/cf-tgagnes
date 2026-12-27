@@ -131,7 +131,7 @@ export async function fetchRegionsSpine(env, { fetchImpl, timeoutMs = PRESALE_TI
 
 
 /**
- * 链上上级链索引（看板 tree.json 紧凑版：rows 为 [address, referrer, ...] 数组，
+ * 链上上级链索引（看板 all/tree.json 紧凑版：rows 为 [address, referrer, ...] 数组，
  * 也兼容对象行）。只用于把今日理财订单归到查询地址的伞下：
  * 理财上游没有「今日伞下」字段、也没有财务网体父子关系，今日金额只能按
  * 订单地址的链上上级链归属（与结算附页结算日金额同一口径）；理财网体
@@ -158,8 +158,18 @@ export async function fetchReferrerMap(env, { fetchImpl, timeoutMs = PRESALE_TIM
   if (useCache && refInflight) return refInflight;
   const f = fetchImpl || globalThis.fetch;
   const run = (async () => {
-    const j = await safeGetJson(f, `${key}/tree.json`, { Accept: "application/json" }, timeoutMs);
-    const map = buildReferrerMap(j);
+    // 必须读 all/tree.json（全部数据）：根目录 tree.json 只有旧合约子集
+    // （2026-12-27 实测 2,114 个地址，all 为 13,680 个），今日买家只要不在
+    // 子集里，整行今日伞下就会被判「暂未取到」。all 取不到时退回根目录，
+    // 兼容 TP_DASHBOARD_URL 已带 /all 或旧部署。all 文件较大，超时放宽到 10 秒。
+    let j = await safeGetJson(
+      f, `${key}/all/tree.json`, { Accept: "application/json" }, Math.max(timeoutMs, 10000),
+    );
+    let map = buildReferrerMap(j);
+    if (!map) {
+      j = await safeGetJson(f, `${key}/tree.json`, { Accept: "application/json" }, timeoutMs);
+      map = buildReferrerMap(j);
+    }
     if (map && useCache) refCache = { key, at: Date.now(), data: map };
     return map;
   })();
