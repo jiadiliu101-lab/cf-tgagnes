@@ -116,13 +116,13 @@ test("appendPresaleLines adds presale breakdown and combined totals cleanly", ()
     todayTeamKnown: true,
   });
   assert.match(out, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
-  assert.match(out, /今日新增预售理财：合计 800 U（3 笔）（本人 300 U（1 笔）｜伞下 500 U（2 笔））/);
+  assert.doesNotMatch(out, /今日新增预售理财/);
   // 伞下归属查不清：明说暂未取到，绝不把伞下写成 0
   const unknownOut = appendPresaleLines(card, {
     personal: 300, team: 900, line: 1200, todayPersonal: 300, todayOrders: 1,
     todayTeam: null, todayTeamOrders: null, todayLine: null, todayLineOrders: null, todayTeamKnown: false,
   });
-  assert.match(unknownOut, /今日新增预售理财：本人 300 U（1 笔）｜伞下暂未取到/);
+  assert.doesNotMatch(unknownOut, /今日新增预售理财/);
   assert.doesNotMatch(unknownOut, /伞下 0 U（0 笔）/);
   assert.doesNotMatch(out, /总业绩（含预售理财）|private-vault/);
 });
@@ -154,7 +154,7 @@ test("level-1 spine address replies with INDEPENDENT presale ONLY (never raw umb
   const card = `地址：${L1_TOP}\n个人入金：合计 1,000 U（1000U股东 1,000 + 认购 0）\n伞下入金：合计 5,000 U（1000U股东 5,000 + 认购 0）`;
   const topOut = appendPresaleLines(card, eTop);
   assert.match(topOut, /预售理财（独立）：合计 400 U（本人 100 U ｜ 独立伞下 300 U）/);
-  assert.match(topOut, /今日新增预售理财：合计 0 U（0 笔）（本人 0 U（0 笔）｜独立伞下 0 U（0 笔））/);
+  assert.doesNotMatch(topOut, /今日新增预售理财/);
   assert.doesNotMatch(topOut, /大区|小区|伞下 900|总业绩（含预售理财）/);
 
   // Fail closed when spine missing and note is level-1
@@ -244,7 +244,7 @@ test("tp.js formatSummary, formatAddress, and execTool include presale when conf
 
   const addrText = formatAddress({ address: ADDR_1, personalUsdt: 1000, personalSubUsdt: 0, personalNodeUsdt: 1000, teamUsdt: 2000 }, "测试", { personal: 300, team: 900, line: 1200, bigArea: 600, smallArea: 300, todayPersonal: 100, todayOrders: 1, todayTeam: 200, todayTeamOrders: 1, todayLine: 300, todayLineOrders: 2, todayTeamKnown: true });
   assert.match(addrText, /预售理财：个人 300 U ｜ 伞下 900 U ｜ 大区 600 U ｜ 小区 300 U/);
-  assert.match(addrText, /今日新增预售理财：合计 300 U（2 笔）（本人 100 U（1 笔）｜伞下 200 U（1 笔））/);
+  assert.doesNotMatch(addrText, /今日新增预售理财/);
   assert.doesNotMatch(addrText, /总业绩（含预售理财）/);
 
   // execTool get_presale_summary fails closed when unset
@@ -354,7 +354,7 @@ test("handleAgnesQueryUpdate appends presale on authorized card and NEVER calls 
       fetchImpl: async () => new Response(JSON.stringify({ items: [] }), { status: 200 }),
     });
     assert.match(zeroCard, /预售理财：个人 0 U ｜ 伞下 0 U/);
-    assert.match(zeroCard, /今日新增预售理财：合计 0 U（0 笔）（本人 0 U（0 笔）｜伞下 0 U（0 笔））/);
+    assert.doesNotMatch(zeroCard, /今日新增预售理财/);
     // 取不到（上游失败）：明说暂未取到，绝不报假 0
     const naCard = await appendPresaleToCard(env, ADDR_2, "base text", {
       fetchImpl: async () => new Response("boom", { status: 502 }),
@@ -485,6 +485,6 @@ test("客服卡片今日新增带伞下：累计为 0 但伞下今天买了也�
   };
   const card = await appendPresaleToCard(env, ROOT, "base text", { fetchImpl });
   assert.match(card, /预售理财：个人 0 U ｜ 伞下 0 U/);
-  assert.match(card, /今日新增预售理财：合计 200 U（1 笔）（本人 0 U（0 笔）｜伞下 200 U（1 笔））/);
+  assert.doesNotMatch(card, /今日新增预售理财/);
   clearPresaleCache();
 });

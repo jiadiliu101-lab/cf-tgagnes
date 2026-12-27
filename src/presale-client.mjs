@@ -547,34 +547,11 @@ export async function resolvePresaleState(env, addr, opts = {}) {
 }
 
 /**
- * 今日新增一行：合计（本人 + 伞下/独立伞下），金额和笔数都拆开。
- * 伞下归属查不清时明说暂未取到，只报本人确知部分，绝不把伞下写成 0。
- */
-function todayPresaleLine(entry, { isZh = true, isLevel1 = false } = {}) {
-  const personal = num(entry && entry.todayPersonal);
-  const personalOrders = num(entry && entry.todayOrders);
-  const teamLabel = isZh ? (isLevel1 ? "独立伞下" : "伞下") : (isLevel1 ? "Subtree" : "Team");
-  if (!entry || entry.todayTeamKnown !== true || entry.todayTeam == null) {
-    return isZh
-      ? `今日新增预售理财：本人 ${fmtU(personal)} U（${fmtN(personalOrders)} 笔）｜${teamLabel}暂未取到`
-      : `Today presale: Personal ${fmtU(personal)} U (${fmtN(personalOrders)}) | ${teamLabel} unavailable`;
-  }
-  const team = num(entry.todayTeam);
-  const teamOrders = num(entry.todayTeamOrders);
-  const line = entry.todayLine != null ? num(entry.todayLine) : personal + team;
-  const lineOrders = entry.todayLineOrders != null ? num(entry.todayLineOrders) : personalOrders + teamOrders;
-  return isZh
-    ? `今日新增预售理财：合计 ${fmtU(line)} U（${fmtN(lineOrders)} 笔）（本人 ${fmtU(personal)} U（${fmtN(personalOrders)} 笔）｜${teamLabel} ${fmtU(team)} U（${fmtN(teamOrders)} 笔））`
-    : `Today presale: Total ${fmtU(line)} U (${fmtN(lineOrders)}) (Personal ${fmtU(personal)} U (${fmtN(personalOrders)}) | ${teamLabel} ${fmtU(team)} U (${fmtN(teamOrders)}))`;
-}
-
-/**
  * Pure formatter:
  * - Level-1 address (entry.isLevel1 === true): prints INDEPENDENT presale ONLY (never raw umbrella).
  * - Other addresses: prints standalone umbrella presale (NEVER merged into on-chain totals).
  * - entry 为 { status: "zero" } 时明说 0 U；{ status: "unavailable" } 时明说暂未取到。
- * - 今日新增始终明说并拆本人/伞下/合计（含笔数）；为 0 显示 0，伞下归属
- *   查不清时明说暂未取到，不报假 0。旧口径只报本人今日，伞下今天买的看不到。
+ * - 只报累计一行，不报今日新增行（And 2026-12-27 要求去掉该行）。
  */
 export function appendPresaleLines(text, entry, { isZh = true } = {}) {
   if (!entry) return text;
@@ -582,7 +559,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
 
   if (entry.status === "unavailable") {
     extra.push(isZh ? "预售理财：暂未取到（单独统计，不计入总业绩）" : "Presale: temporarily unavailable (counted separately)");
-    extra.push(isZh ? "今日新增预售理财：暂未取到" : "Today presale: temporarily unavailable");
     return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
   if (entry.status === "zero") {
@@ -593,11 +569,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     } else {
       extra.push(isZh ? "预售理财：个人 0 U ｜ 伞下 0 U" : "Presale: Personal 0 U | Team 0 U");
     }
-    // zero 状态带今日归属时按归属报；没带（旧调用方）时今日确知为 0。
-    const zeroEntry = entry.todayTeamKnown === undefined
-      ? { todayPersonal: 0, todayOrders: 0, todayTeam: 0, todayTeamOrders: 0, todayLine: 0, todayLineOrders: 0, todayTeamKnown: true }
-      : entry;
-    extra.push(todayPresaleLine(zeroEntry, { isZh, isLevel1: !!entry.isLevel1 }));
     return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
   if (entry.status === "ok" && entry.entry) entry = entry.entry;
@@ -606,7 +577,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     extra.push(isZh
       ? `预售理财（独立）：合计 ${fmtU(entry.indepLine)} U（本人 ${fmtU(entry.personal)} U ｜ 独立伞下 ${fmtU(entry.indepTeam)} U）`
       : `Presale (independent): Total ${fmtU(entry.indepLine)} U (Personal ${fmtU(entry.personal)} U | Subtree ${fmtU(entry.indepTeam)} U)`);
-    extra.push(todayPresaleLine(entry, { isZh, isLevel1: true }));
     return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
   }
 
@@ -623,7 +593,6 @@ export function appendPresaleLines(text, entry, { isZh = true } = {}) {
     }
     extra.push(line);
   }
-  extra.push(todayPresaleLine(entry, { isZh, isLevel1: false }));
   return text ? `${text}\n${extra.join("\n")}` : extra.join("\n");
 }
 
