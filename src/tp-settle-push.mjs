@@ -1,7 +1,8 @@
 // Daily settlement text push: Cloudflare cron at 16:00 UTC (Beijing 00:00), after the previous Beijing day is frozen.
-// Retries at 16:10 and 16:20 UTC if the snapshot is not ready yet. Sent lock prevents duplicates.
-// Freezes/locks the previous Beijing day first, then sendMessage (text only, no image).
-// Never logs tokens. Retry crons at 17:15 and 17:30 share the same sent lock.
+// Retries at Beijing 00:03/00:05/00:06/00:10/00:20/00:30/00:40/00:50/01:10 if the snapshot is not ready yet
+// (all carried by the existing */2 cron plus the 16:03/16:05 UTC dedicated crons; no new cron trigger).
+// Sent lock prevents duplicates. Freezes/locks the previous Beijing day first, then sendMessage (text only).
+// Never logs tokens.
 import { sendMessageOnly, fetchPresaleDailyOverview } from "./tp-daily-report.mjs";
 import { reportDateFromScheduledTime } from "./locked-layout.mjs";
 
@@ -472,23 +473,26 @@ export async function runSettlePushCron(event, env, { lock, freeze, send, test =
   return { ok: true, date, chars: text.length, text };
 }
 
+// 日报 / 结算文字共用同一组尝试时点（北京时间）：00:00 / 00:03 / 00:05 / 00:06 / 00:10 / 00:20 /
+// 00:30 / 00:40 / 00:50 / 01:10。00:03、00:05 是专用 cron，其余由每 2 分钟 cron（*/2）带上，
+// 不新增 cron 触发器。00:30 起的延长重试是因为定格连续两晚晚于 00:20（2026-12-31、2027-01-01），
+// 旧版 00:20 后无人再试，内部汇总 / 结算文字整套漏发、截图等已发标记超时乱序。
+// 已发送锁（report:sent:<date> / settle:sent:<date>）防重复：正常夜 00:03 前后发完，后面几次只查锁跳过。
+// 日报实时兜底口径不变：00:20 前只用定格快照，00:20 起（isFinalAttempt）快照仍没有才退回实时数据；
+// 结算文字没有实时兜底，定格快照没出就不发，等下一次重试。顺序不变：内部汇总先、结算文字后（src/index.js 串行）。
+const DAILY_WINDOW_UTC = { 16: [0, 3, 5, 6, 10, 20, 30, 40, 50], 17: [10] };
+function isDailyWindowCron(event) {
+  const cron = String(event?.cron || "");
+  if (/^(0|3|5|6|10|20|30|40|50) 16 \* \* \*$/.test(cron) || cron === "10 17 * * *") return true;
+  if (cron && cron !== "*/10 * * * *" && cron !== "*/2 * * * *") return false;
+  const d = new Date(Number(event?.scheduledTime || Date.now()));
+  return (DAILY_WINDOW_UTC[d.getUTCHours()] || []).includes(d.getUTCMinutes());
+}
+
 export function isSettleCron(event) {
-  const cron = String(event?.cron || "");
-  if (/^(0|3|5|6|10|20) 16 \* \* \*$/.test(cron)) return true;
-  if (cron && cron !== "*/10 * * * *" && cron !== "*/2 * * * *") return false;
-  const d = new Date(Number(event?.scheduledTime || Date.now()));
-  return d.getUTCHours() === 16 && [0, 5, 6, 10, 20].includes(d.getUTCMinutes());
+  return isDailyWindowCron(event);
 }
 
-// 日报在 16:00 / 16:03 / 16:05 / 16:06 / 16:10 / 16:20 UTC（北京 00:00 / 00:03 / 00:05 / 00:06 / 00:10 / 00:20）都会尝试；
-// 00:03、00:05 是专门的 cron，00:06 由每 2 分钟 cron 带上。加 00:05/00:06 重试是因为刷新慢时定格快照 00:03 还没上站，
-// 旧版下一轮要等 00:10，结算截图（约 00:05）就抢到内部汇总前面（2026-12-23 凌晨实测乱序）。
-// 00:20 前只用已定格的快照发，最后一次（00:20）快照仍没有才退回实时数据。已发送锁防止重复。
 export function isDailyReportCron(event) {
-  const cron = String(event?.cron || "");
-  if (/^(0|3|5|6|10|20) 16 \* \* \*$/.test(cron)) return true;
-  if (cron && cron !== "*/10 * * * *" && cron !== "*/2 * * * *") return false;
-  const d = new Date(Number(event?.scheduledTime || Date.now()));
-  return d.getUTCHours() === 16 && [0, 5, 6, 10, 20].includes(d.getUTCMinutes());
+  return isDailyWindowCron(event);
 }
-
