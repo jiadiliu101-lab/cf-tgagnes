@@ -64,6 +64,12 @@ test("16:00 UTC (Beijing 00:00) cron date is the Beijing day that just ended", (
   // 00:05 / 00:06 重试轮（北京）：刷新慢时内部汇总不再滑到 00:10
   assert.ok(isDailyReportCron({ cron: "5 16 * * *" }));
   assert.ok(isSettleCron({ cron: "5 16 * * *" }));
+  assert.ok(isSettleCron({ cron: "30 16 * * *" }));
+  assert.ok(isSettleCron({ cron: "40 16 * * *" }));
+  assert.ok(isSettleCron({ cron: "50 16 * * *" }));
+  assert.ok(isSettleCron({ cron: "10 17 * * *" })); // 北京 01:10 定格迟到最后一次重试
+  assert.ok(isDailyReportCron({ cron: "10 17 * * *" }));
+  assert.equal(isSettleCron({ cron: "20 17 * * *" }), false);
   assert.ok(isDailyReportCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:06:00Z") }));
   assert.ok(isSettleCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:06:00Z") }));
   assert.equal(isDailyReportCron({ cron: "*/2 * * * *", scheduledTime: Date.parse("2026-12-22T16:04:00Z") }), false);
