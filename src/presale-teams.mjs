@@ -65,6 +65,31 @@ export function presaleBaselineKey(date) {
   return `presale-teams:baseline:${date}`;
 }
 
+// 一次性回填：2027-01-02 白天上线差分口径时已错过 00:00 捕获，当天体系今日
+// 全是 null，And 要求立刻可查。用已有 00:00 累计快照作日初基线种子：
+// 1949=40,700（北京时间 01-02 00:00 群查实测）；TP 大区今日 0，TP 五体系
+// 基线=当前累计（杨总 3,300/天总 2,500/其余 0）；雄鹰今日理财网体为 0
+// （旧链上归属记到雄鹰的 3,200 实为 1949 的），基线=当前 21,400；
+// 蓝海今日 9,100，基线=25,000-9,100=15,900；ted哥 0、二小姐 100 不变。
+// 对账：基线体系合计 83,900 + 名单外 200 = 当日总额基线 84,100
+// （当前总额 96,900 - 今日 12,800）；体系今日合计 12,300 + 名单外今日 500
+// = 大区今日 12,800。仅该日期生效，基线已存时不覆盖，次日起走正常捕获。
+export const PRESALE_BASELINE_BACKFILL = {
+  "2027-01-02": {
+    date: "2027-01-02",
+    systems: {
+      "杨总": 3300, "亮总": 0, "天总": 2500, "老孙": 0, "胡维": 0,
+      "雄鹰": 21400, "1949": 40700, "蓝海": 15900, "ted哥": 0, "二小姐": 100,
+    },
+    backfill: true,
+  },
+};
+
+export function backfillBaseline(date) {
+  const seed = PRESALE_BASELINE_BACKFILL[date];
+  return seed ? { date: seed.date, systems: { ...seed.systems }, backfill: true } : null;
+}
+
 export function todaySystemsFromBaseline(systems, baseline, date) {
   const out = {};
   const base = baseline && baseline.date === date && baseline.systems ? baseline.systems : null;
@@ -115,6 +140,16 @@ export async function capturePresaleTeamsBaseline(env, { fetchImpl, date, store 
   if (!st) return null;
   const existing = await readBaseline(st, day);
   if (existing) return existing;
+  const seed = backfillBaseline(day);
+  if (seed) {
+    // 回填日绝不能用当前累计当基线（今日会变 0），落盘种子后返回。
+    try {
+      await st.put(presaleBaselineKey(day), JSON.stringify(seed));
+    } catch {
+      // 存不进也返回种子，本次差分照样可用
+    }
+    return seed;
+  }
   const data = await buildPresaleTeams(env, { fetchImpl, date: day });
   const known = Object.values(data.systems).some((v) => v != null);
   if (!known) return null;
@@ -202,6 +237,16 @@ export async function handlePresaleTeams(request, env, { fetchImpl, store } = {}
     const run = (async () => {
       const st = store || defaultStore(env);
       let baseline = await readBaseline(st, date);
+      if (!baseline) {
+        baseline = backfillBaseline(date);
+        if (baseline && st) {
+          try {
+            await st.put(presaleBaselineKey(date), JSON.stringify(baseline));
+          } catch {
+            // 存不进就用内存种子差分，不编数也不挡查询
+          }
+        }
+      }
       const built = await buildPresaleTeams(env, { fetchImpl, date, baseline });
       if (!baseline) {
         // 北京时间 00:10 前基线缺失时用当前累计补捕（午夜 cron 没跑到的兜底）；

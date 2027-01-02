@@ -6,6 +6,7 @@ import {
   capturePresaleTeamsBaseline,
   todaySystemsFromBaseline,
   presaleBaselineKey,
+  backfillBaseline,
 } from "../src/presale-teams.mjs";
 
 const SRC = "https://private-vault.example.test";
@@ -118,8 +119,11 @@ test("presale teams endpoint: fail closed without key, ok with key", async () =>
   assert.equal(body.teams.tp, 3100);
   assert.equal(body.systems["1949"], 7200);
   assert.equal(body.todayTeams.moore, 600);
-  // 无日初基线（未传 store）时体系今日置 null 明说暂未取到，不退回链上归属
-  assert.equal(body.todaySystems["1949"], null);
+  // 无日初基线（未传 store）时体系今日置 null 明说暂未取到，不退回链上归属；
+  // 回填日（2027-01-02）有种子基线，差分照常算（7200 - 40700）。
+  const bjToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const seed = backfillBaseline(bjToday);
+  assert.equal(body.todaySystems["1949"], seed ? 7200 - seed.systems["1949"] : null);
 });
 
 test("presale teams today: baseline diff uses finance-tree caliber (1949 regression)", () => {
@@ -152,10 +156,11 @@ test("presale teams baseline: capture stores once, endpoint diffs against it", a
     put: async (k, v) => { map.set(k, v); },
   };
   const bjToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
-  const captured = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store });
-  assert.equal(captured.date, bjToday);
+  // capture 用非回填日测正常捕获（回填日返回种子，见下方 backfill 测试）
+  const captured = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store, date: "2027-01-03" });
+  assert.equal(captured.date, "2027-01-03");
   assert.equal(captured.systems["1949"], 7200);
-  assert.ok(map.has(presaleBaselineKey(bjToday)));
+  assert.ok(map.has(presaleBaselineKey("2027-01-03")));
   // 已有基线不覆盖（越接近 00:00 越准）
   map.set(presaleBaselineKey(bjToday), JSON.stringify({ date: bjToday, systems: { "1949": 6600, "杨总": 3100 } }));
   const again = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store });
@@ -168,4 +173,30 @@ test("presale teams baseline: capture stores once, endpoint diffs against it", a
   const body = await ok.json();
   assert.equal(body.todaySystems["1949"], 600); // 7200 - 6600
   assert.equal(body.todaySystems["杨总"], 0);
+});
+
+test("presale teams backfill: 2027-01-02 seed baseline makes today queryable now", async () => {
+  const seed = backfillBaseline("2027-01-02");
+  assert.equal(seed.systems["1949"], 40700);
+  assert.equal(backfillBaseline("2027-01-03"), null);
+  // 当前累计（2027-01-02 18:xx 接口实测）差分：1949 今日 3,200 立刻可查
+  const today = todaySystemsFromBaseline(
+    { "1949": 43900, "雄鹰": 21400, "蓝海": 25000, "ted哥": 0, "二小姐": 100, "杨总": 3300, "亮总": 0, "天总": 2500, "老孙": 0, "胡维": 0 },
+    seed,
+    "2027-01-02",
+  );
+  assert.equal(today["1949"], 3200);
+  assert.equal(today["雄鹰"], 0);
+  assert.equal(today["蓝海"], 9100);
+  assert.equal(today["杨总"], 0);
+  assert.equal(Object.values(today).reduce((s, v) => s + v, 0), 12300); // +名单外今日 500 = 大区今日 12,800
+  // capture 在回填日返回种子并落盘，绝不用当前累计当基线
+  const map = new Map();
+  const store = {
+    get: async (k) => (map.has(k) ? map.get(k) : null),
+    put: async (k, v) => { map.set(k, v); },
+  };
+  const captured = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store, date: "2027-01-02" });
+  assert.equal(captured.systems["1949"], 40700);
+  assert.equal(JSON.parse(map.get(presaleBaselineKey("2027-01-02"))).systems["蓝海"], 15900);
 });
