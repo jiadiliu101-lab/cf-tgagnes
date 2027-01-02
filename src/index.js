@@ -17,7 +17,7 @@ import { runDashWatch, STATUS_PATH } from "./dash-watch.mjs";
 import { runDepositWatch, FEED_PATH as DEPOSIT_FEED_PATH } from "./deposit-watch.mjs";
 import { runPresaleDepositWatch, PRESALE_DEPOSITS_PATH } from "./presale-deposit-watch.mjs";
 import { presaleConfig } from "./presale-client.mjs";
-import { handlePresaleTeams } from "./presale-teams.mjs";
+import { handlePresaleTeams, capturePresaleTeamsBaseline } from "./presale-teams.mjs";
 import { runSettlePushCron, isSettleCron, isDailyReportCron } from "./tp-settle-push.mjs";
 import { isFundsDispatchCron, runFundsDispatch, isAirdropDispatchCron, runAirdropDispatch } from "./funds-dispatch.mjs";
 import { handleDevCommand, handleDevHttp, devStore, DEV_HELP, devHelp } from "./dev.js";
@@ -327,6 +327,10 @@ export default {
     const retry0006 = t6.getUTCHours() === 16 && t6.getUTCMinutes() === 6;
     if (isBalOnlyCron(event) && !retry0006) { ctx.waitUntil(armTpBalWatch(env, true)); return; }
     const only0003 = ["3 16 * * *", "5 16 * * *"].includes(String(event?.cron || ""));
+    // 北京时间 00:00（16:00 UTC）捕获体系理财日初基线，体系今日理财按累计差分（理财网体口径）。
+    if (t6.getUTCHours() === 16 && t6.getUTCMinutes() === 0) {
+      ctx.waitUntil(capturePresaleTeamsBaseline(env).catch((e) => safeLog("presale-baseline", e && e.message)));
+    }
     if (isDailyReportCron(event) && !only0003 && !retry0006) ctx.waitUntil(pingStore(env, "/sweep", { source: "cron" }));
     // 内部汇总先发、结算文字紧随其后，串行不并行，保证截图机器人私聊顺序（结算截图在 TP_dashboard 等这两个 sent 标记）。
     if (isDailyReportCron(event) || isSettleCron(event)) {
@@ -2155,7 +2159,7 @@ async function storeCall(env, path, body) {
 
 function reportLockKey(key) {
   const k = String(key || "");
-  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state" || k === "presaledep:state" || k === "dashwatch:state") ? k : null;
+  return /^(report|settle):sent:\d{4}-\d{2}-\d{2}$/.test(k) || /^presale-teams:baseline:\d{4}-\d{2}-\d{2}$/.test(k) || (k === "buywatch:state" || k === "balwatch:state" || k === "depwatch:state" || k === "presaledep:state" || k === "dashwatch:state") ? k : null;
 }
 
 async function runTpBuyWatch(env) {
