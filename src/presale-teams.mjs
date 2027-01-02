@@ -3,8 +3,8 @@
 // PRESALE_SOURCE_TOKEN，绝不下发给调用方；响应不含任何地址、上游域名或令牌。
 // 鉴权：请求头 x-presale-teams-key 必须等于加密变量 PRESALE_TEAMS_KEY，
 // 未配置或对不上直接 403（fail closed），不做公开接口。
-import { fetchPresaleBundle, fetchReferrerMap, fetchRegionsSpine, presaleForAddress } from "./presale-client.mjs";
-import { fetchPresaleDailyOverview } from "./tp-daily-report.mjs";
+import { fetchPresaleBundle, fetchRegionsSpine, presaleForAddress } from "./presale-client.mjs";
+import { fetchPresaleDailyOverview, kvLock, storeLock } from "./tp-daily-report.mjs";
 
 // 已核对的体系（面板备注 -> regions 行 id），与群快速通道 fast_team.py 同一份名单。
 export const PRESALE_TEAM_SYSTEMS = {
@@ -29,13 +29,21 @@ export function clearPresaleTeamsCache() {
   inflight = null;
 }
 
+function beijingNow() {
+  return new Date(Date.now() + 8 * 3600 * 1000);
+}
+
 function beijingToday() {
-  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  return beijingNow().toISOString().slice(0, 10);
 }
 
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+function round4(v) {
+  return Math.round(v * 10000) / 10000;
 }
 
 function safeEqual(a, b) {
@@ -48,18 +56,88 @@ function safeEqual(a, b) {
   return acc === 0;
 }
 
+// 日初基线：北京时间 00:00 前后捕获的体系累计（理财网体独立口径）。
+// 体系今日 = 当前累计 - 日初基线，与累计同一套口径。理财网体重排过的线
+// （买家在理财里属于 A 体系、链上上级链挂在 B 体系）按链上归属会把今日数
+// 记到 B 头上（2027-01-02 实测：1949 累计 40,700 -> 43,900，今日显示 0，
+// 3,200 被记到雄鹰），差分口径不存在这个问题。
+export function presaleBaselineKey(date) {
+  return `presale-teams:baseline:${date}`;
+}
+
+export function todaySystemsFromBaseline(systems, baseline, date) {
+  const out = {};
+  const base = baseline && baseline.date === date && baseline.systems ? baseline.systems : null;
+  for (const name of Object.keys(PRESALE_TEAM_SYSTEMS)) {
+    const cur = systems ? systems[name] : null;
+    const prev = base ? base[name] : null;
+    out[name] = cur == null || prev == null ? null : round4(num(cur) - num(prev));
+  }
+  return out;
+}
+
+function defaultStore(env) {
+  if (env && env.TP_REPORT_KV) return kvLock(env.TP_REPORT_KV);
+  if (env && env.STORE) {
+    return storeLock(async (path, body) => {
+      const stub = env.STORE.get(env.STORE.idFromName("main3"));
+      const res = await stub.fetch("https://store" + path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (!res.ok) throw new Error("store");
+      return res.json();
+    });
+  }
+  return null;
+}
+
+async function readBaseline(store, date) {
+  if (!store) return null;
+  try {
+    const v = await store.get(presaleBaselineKey(date));
+    const parsed = typeof v === "string" ? JSON.parse(v) : v;
+    return parsed && parsed.date === date && parsed.systems ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 捕获当日日初基线（已有则不覆盖，越接近 00:00 越准）。
+ * 由午夜 cron 调用；接口在北京时间 00:10 前被查且基线缺失时也会补捕。
+ * 基线缺失时体系今日置 null（调用方明说暂未取到），绝不退回链上归属编数。
+ */
+export async function capturePresaleTeamsBaseline(env, { fetchImpl, date, store } = {}) {
+  const day = date || beijingToday();
+  const st = store || defaultStore(env);
+  if (!st) return null;
+  const existing = await readBaseline(st, day);
+  if (existing) return existing;
+  const data = await buildPresaleTeams(env, { fetchImpl, date: day });
+  const known = Object.values(data.systems).some((v) => v != null);
+  if (!known) return null;
+  const baseline = { date: day, systems: data.systems, at: Date.now() };
+  try {
+    await st.put(presaleBaselineKey(day), JSON.stringify(baseline));
+  } catch {
+    return null;
+  }
+  return baseline;
+}
+
 /**
  * 组装团队理财合计：
  * - 大区（tp/moore/company）累计与今日都用理财面板 overview 的行数据
  *   （理财网体口径，与内部汇总/结算文字同一数据源），不沿链上上级链推。
  * - 体系累计用一级独立口径（ownLine - 下一理财网体节点 line），与客服卡一致；
- *   体系今日用今日订单的独立伞下归属（todayLine，链上上级链归属、
- *   扣下一理财网体节点整条线，与客服今日归属同一逻辑；理财网体重排过的线
- *   可能与财务面板当日独立有偏差，大区今日不受此影响）。
+ *   体系今日 = 当前累计 - 当日日初基线（同口径差分），不再按今日订单的
+ *   链上上级链归属。基线缺失（上线首日、午夜捕获失败）时体系今日置 null。
  * - 任一边取不到就把对应值置 null（调用方明说暂未取到），绝不报假 0；
  *   数据完整且确实没有理财时才是 0。
  */
-export async function buildPresaleTeams(env, { fetchImpl, date } = {}) {
+export async function buildPresaleTeams(env, { fetchImpl, date, baseline } = {}) {
   const day = date || beijingToday();
   const opts = fetchImpl ? { fetchImpl } : {};
   const [overview, bundle, spine] = await Promise.all([
@@ -79,38 +157,22 @@ export async function buildPresaleTeams(env, { fetchImpl, date } = {}) {
     }
   }
 
-  // 今日有买家才需要上级链索引做体系今日归属；取不到时体系今日置 null，
-  // 不拖累累计与大区今日（大区今日来自 overview，不依赖上级链）。
-  const hasTodayBuyers = !!(bundle && bundle.byAddress &&
-    Object.values(bundle.byAddress).some((r) => r && (num(r.todayOrders) > 0 || num(r.todayPersonal) > 0)));
-  const referrerMap = hasTodayBuyers
-    ? await fetchReferrerMap(env, opts).catch(() => null)
-    : null;
-
-  const todayDetailKnown = !(bundle && bundle.summary && bundle.byAddress &&
-    num(bundle.summary.todayOrders) >
-      Object.values(bundle.byAddress).reduce((sum, r) => sum + num(r && r.todayOrders), 0));
   const systems = {};
-  const todaySystems = {};
   const systemsKnown = !!(bundle && bundle.complete !== false && spine && spine.byId);
   for (const [name, id] of Object.entries(PRESALE_TEAM_SYSTEMS)) {
     if (!systemsKnown) {
       systems[name] = null;
-      todaySystems[name] = null;
       continue;
     }
     const entry = spine.byId.get(id);
     if (!entry) {
       systems[name] = null;
-      todaySystems[name] = null;
       continue;
     }
-    const p = presaleForAddress(bundle, entry.addressLc, { spine, referrerMap });
+    const p = presaleForAddress(bundle, entry.addressLc, { spine });
     systems[name] = p ? num(p.indepLine) : 0;
-    // p 为空 = 该体系累计与本人今日均为 0；但伞下今日订单会让 line>0 从而 p 非空，
-    // 故此时今日确为 0。p 非空但归属查不清（todayTeamKnown=false）时置 null 不编数。
-    todaySystems[name] = !todayDetailKnown ? null : (!p ? 0 : (p.todayTeamKnown ? num(p.todayLine) : null));
   }
+  const todaySystems = todaySystemsFromBaseline(systems, baseline, day);
 
   return {
     ok: true,
@@ -124,7 +186,7 @@ export async function buildPresaleTeams(env, { fetchImpl, date } = {}) {
   };
 }
 
-export async function handlePresaleTeams(request, env, { fetchImpl } = {}) {
+export async function handlePresaleTeams(request, env, { fetchImpl, store } = {}) {
   const expected = String((env && env.PRESALE_TEAMS_KEY) || "");
   const got = request.headers.get("x-presale-teams-key") || "";
   if (!expected || !safeEqual(got, expected)) {
@@ -137,7 +199,27 @@ export async function handlePresaleTeams(request, env, { fetchImpl } = {}) {
   } else if (!fetchImpl && inflight) {
     data = await inflight;
   } else {
-    const run = buildPresaleTeams(env, { fetchImpl, date });
+    const run = (async () => {
+      const st = store || defaultStore(env);
+      let baseline = await readBaseline(st, date);
+      const built = await buildPresaleTeams(env, { fetchImpl, date, baseline });
+      if (!baseline) {
+        // 北京时间 00:10 前基线缺失时用当前累计补捕（午夜 cron 没跑到的兜底）；
+        // 00:00-00:10 之间的入金会算进基线，今日数最多差这几分钟的量。
+        const bj = beijingNow();
+        const minutes = bj.getUTCHours() * 60 + bj.getUTCMinutes();
+        if (st && minutes < 10 && Object.values(built.systems).some((v) => v != null)) {
+          baseline = { date, systems: built.systems, at: Date.now() };
+          try {
+            await st.put(presaleBaselineKey(date), JSON.stringify(baseline));
+            built.todaySystems = todaySystemsFromBaseline(built.systems, baseline, date);
+          } catch {
+            // 存不进就保持 null，不编数
+          }
+        }
+      }
+      return built;
+    })();
     if (!fetchImpl) {
       inflight = run;
       try {

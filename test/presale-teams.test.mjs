@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPresaleTeams, handlePresaleTeams } from "../src/presale-teams.mjs";
+import {
+  buildPresaleTeams,
+  handlePresaleTeams,
+  capturePresaleTeamsBaseline,
+  todaySystemsFromBaseline,
+  presaleBaselineKey,
+} from "../src/presale-teams.mjs";
 
 const SRC = "https://private-vault.example.test";
 const ENV = {
@@ -68,13 +74,15 @@ function mockFetch({ overviewOk = true, bundleOk = true } = {}) {
 }
 
 test("presale teams: region rows from overview, systems independent, no addresses leaked", async () => {
-  const data = await buildPresaleTeams(ENV, { fetchImpl: mockFetch(), date: "2026-12-27" });
+  const baseline = { date: "2026-12-27", systems: { "1949": 6600, "杨总": 3100, "蓝海": null } };
+  const data = await buildPresaleTeams(ENV, { fetchImpl: mockFetch(), date: "2026-12-27", baseline });
   assert.equal(data.totalUsd, 16500);
   assert.deepEqual(data.teams, { tp: 3100, moore: 13400, company: 0 });
   assert.equal(data.systems["1949"], 7200); // 8100 - 900 独立口径
   assert.equal(data.systems["杨总"], 3100);
   assert.equal(data.systems["蓝海"], null); // spine 里没有该体系：明说取不到，不编 0
-  // 今日理财：大区取 overview 当日数（理财网体口径），体系取独立伞下今日归属
+  // 今日理财：大区取 overview 当日数，体系取累计差分（当前累计 - 日初基线），
+  // 与累计同一理财网体口径，不按链上上级链归属
   assert.equal(data.todayTotalUsd, 600);
   assert.deepEqual(data.todayTeams, { tp: 0, moore: 600, company: 0 });
   assert.equal(data.todaySystems["1949"], 600);
@@ -110,5 +118,54 @@ test("presale teams endpoint: fail closed without key, ok with key", async () =>
   assert.equal(body.teams.tp, 3100);
   assert.equal(body.systems["1949"], 7200);
   assert.equal(body.todayTeams.moore, 600);
-  assert.equal(body.todaySystems["1949"], 600);
+  // 无日初基线（未传 store）时体系今日置 null 明说暂未取到，不退回链上归属
+  assert.equal(body.todaySystems["1949"], null);
+});
+
+test("presale teams today: baseline diff uses finance-tree caliber (1949 regression)", () => {
+  // 2027-01-02 实测：1949 累计 40,700 -> 43,900，雄鹰累计不变；
+  // 旧链上归属把 3,200 记到雄鹰、1949 今日显示 0，差分口径记回 1949。
+  const today = todaySystemsFromBaseline(
+    { "1949": 43900, "雄鹰": 21400, "蓝海": 25000 },
+    { date: "2027-01-02", systems: { "1949": 40700, "雄鹰": 21400, "蓝海": 15900 } },
+    "2027-01-02",
+  );
+  assert.equal(today["1949"], 3200);
+  assert.equal(today["雄鹰"], 0);
+  assert.equal(today["蓝海"], 9100);
+  // 基线日期不对或缺失时置 null，不编数
+  assert.equal(todaySystemsFromBaseline({ "1949": 43900 }, null, "2027-01-02")["1949"], null);
+  assert.equal(
+    todaySystemsFromBaseline(
+      { "1949": 43900 },
+      { date: "2027-01-01", systems: { "1949": 40700 } },
+      "2027-01-02",
+    )["1949"],
+    null,
+  );
+});
+
+test("presale teams baseline: capture stores once, endpoint diffs against it", async () => {
+  const map = new Map();
+  const store = {
+    get: async (k) => (map.has(k) ? map.get(k) : null),
+    put: async (k, v) => { map.set(k, v); },
+  };
+  const bjToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const captured = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store });
+  assert.equal(captured.date, bjToday);
+  assert.equal(captured.systems["1949"], 7200);
+  assert.ok(map.has(presaleBaselineKey(bjToday)));
+  // 已有基线不覆盖（越接近 00:00 越准）
+  map.set(presaleBaselineKey(bjToday), JSON.stringify({ date: bjToday, systems: { "1949": 6600, "杨总": 3100 } }));
+  const again = await capturePresaleTeamsBaseline(ENV, { fetchImpl: mockFetch(), store });
+  assert.equal(again.systems["1949"], 6600);
+  const req = new Request("https://worker.example.test/tp/presale-teams", {
+    headers: { "x-presale-teams-key": "fake-teams-key" },
+  });
+  const ok = await handlePresaleTeams(req, ENV, { fetchImpl: mockFetch(), store });
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.todaySystems["1949"], 600); // 7200 - 6600
+  assert.equal(body.todaySystems["杨总"], 0);
 });
